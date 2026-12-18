@@ -3,6 +3,7 @@ python3 -m unittest discover -s tests
 They use a small fixture, not the published data.json.
 """
 
+import gzip
 import http.client
 import importlib.util
 import json
@@ -22,6 +23,8 @@ server = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(server)
 
 ORIGIN = "https://mcallen.garz.ai"
+# Every script and stylesheet tag in a served page.
+LOADS = re.compile(r'<script\b[^>]*>|<link\b[^>]*\brel="stylesheet"[^>]*>')
 
 
 def place(rid, name, city, activity, price, menu=(), service="2026-12-01", **extra):
@@ -216,9 +219,12 @@ class ServerTest(unittest.TestCase):
             self.assertEqual((resp.status, resp.getheader("Content-Type")), (200, ctype), path)
         self.assertIsNone(server.Asset(bytes(range(256)), "font/woff2").gzipped)
         # Any query string serves the page. An address from the earlier page still opens the list.
+        # The served page is index.html with only its script and style references pinned.
+        home = self.httpd.RequestHandlerClass.app.assets["/"].body
+        self.assertEqual(re.sub(rb"/assets/[0-9a-f]{32}/", b"/", home), (SITE / "index.html").read_bytes())
         for path in ("/?food=ramen,mexican&price=1,2&menus=1", "/?band=1&city=McAllen&sort=price"):
             resp, data = self.request("GET", path)
-            self.assertEqual((resp.status, data), (200, (SITE / "index.html").read_bytes()), path)
+            self.assertEqual((resp.status, data), (200, home), path)
 
     def test_csp_adds_only_font_src(self):
         resp, _ = self.request("GET", "/")
@@ -240,6 +246,111 @@ class ServerTest(unittest.TestCase):
                 resp, _ = self.request(method, path)
                 self.assertEqual(resp.status, 405)
                 self.assertEqual(resp.getheader("Allow"), "POST")
+
+    # -- versioned scripts and styles ---------------------------------------
+
+    def loads(self, path):
+        """The ETag and the script and stylesheet URLs of a served page, each checked to be versioned."""
+        resp, data = self.request("GET", path)
+        self.assertEqual((resp.status, resp.getheader("Cache-Control")), (200, "no-cache"), path)
+        urls = []
+        for tag in LOADS.findall(data.decode()):
+            ref = re.search(r'\b(?:src|href)="([^"]*)"', tag)
+            self.assertIsNotNone(ref, tag)
+            self.assertRegex(ref[1], r"^/assets/[0-9a-f]{32}/[^/]+$")
+            urls.append(ref[1])
+        return resp.getheader("ETag"), urls
+
+    def assertGone(self, path):
+        resp, data = self.request("GET", path)
+        self.assertEqual((resp.status, data, resp.getheader("Cache-Control")), (404, b"Not found\n", "no-store"), path)
+
+    def released(self, files):
+        """An App over a copy of the served files with some replaced, as the next release would start."""
+        root = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        shutil.copytree(self.tmp, root, dirs_exist_ok=True)
+        for name, body in files.items():
+            (root / name).write_bytes(body)
+        off = mock.Mock(return_value=mock.Mock(available=False))
+        with mock.patch.object(server.discovery, "Explorer", off):
+            return server.App(str(root), ORIGIN, [ORIGIN])
+
+    def test_pages_load_every_script_and_style_versioned(self):
+        home, place_urls = self.loads("/")[1], self.loads("/place/taco-uno")[1]
+        self.assertEqual([u.rsplit("/", 1)[1] for u in home], ["base.css", "style.css", "list.js", "app.js"])
+        self.assertEqual([u.rsplit("/", 1)[1] for u in place_urls], ["base.css", "place.css"])
+        for url in home + place_urls:
+            name = url.rsplit("/", 1)[1]
+            resp, data = self.request("GET", url)
+            self.assertEqual((resp.status, data), (200, (SITE / name).read_bytes()), url)
+            self.assertEqual(resp.getheader("Cache-Control"), "public, max-age=31536000, immutable")
+            self.assertEqual(resp.getheader("Content-Type"), server.ASSETS["/" + name][1])
+            self.assertIn("script-src 'self'", resp.getheader("Content-Security-Policy"))
+            # Older pages keep loading the plain path, revalidated on every use.
+            resp, data = self.request("GET", "/" + name)
+            self.assertEqual((resp.status, resp.getheader("Cache-Control"), data),
+                             (200, "no-cache", (SITE / name).read_bytes()), name)
+
+    def test_wrong_asset_paths_fail(self):
+        digest = self.loads("/")[1][-1].split("/")[2]  # app.js
+        for path in ("/assets/", "/assets/app.js", "/assets/%s" % digest, "/assets/%s/" % digest,
+                     "/assets/%s/list.js" % digest, "/assets/%s/app.js/" % digest,
+                     "/assets/%s/../app.js" % digest, "/assets/%s/%%61pp.js" % digest,
+                     "/assets/%s/app.js" % digest.upper(), "/assets/%s/app.js" % ("0" * 32),
+                     "/assets/%s/index.html" % digest, "/assets/%s/data.json" % digest,
+                     "/assets/%s/server.py" % digest, "/assets/%s/geist.woff2" % digest):
+            self.assertGone(path)
+
+    def test_pinned_conditional_gzip_and_head(self):
+        path = self.loads("/")[1][-1]
+        app_js = (SITE / "app.js").read_bytes()
+        resp, _ = self.request("GET", path)
+        resp, data = self.request("GET", path, headers={"If-None-Match": resp.getheader("ETag")})
+        self.assertEqual((resp.status, data), (304, b""))
+        self.assertEqual(resp.getheader("Cache-Control"), "public, max-age=31536000, immutable")
+        resp, data = self.request("GET", path, headers={"Accept-Encoding": "gzip"})
+        self.assertEqual((resp.getheader("Content-Encoding"), gzip.decompress(data)), ("gzip", app_js))
+        resp, data = self.request("HEAD", path)
+        self.assertEqual((resp.status, data, resp.getheader("Content-Length")), (200, b"", str(len(app_js))))
+        tag = self.loads("/place/taco-uno")[0]
+        resp, data = self.request("GET", "/place/taco-uno", headers={"If-None-Match": tag})
+        self.assertEqual((resp.status, data), (304, b""))
+
+    def test_changed_file_gets_a_new_url_and_page_etag(self):
+        (home_tag, home), (place_tag, place_urls) = self.loads("/"), self.loads("/place/taco-uno")
+        files = {name: (SITE / name).read_bytes() + b"\n/* next release */\n" for name in ("app.js", "place.css")}
+        with mock.patch.object(self.httpd.RequestHandlerClass, "app", self.released(files)):
+            (new_home_tag, new_home), (new_place_tag, new_place_urls) = self.loads("/"), self.loads("/place/taco-uno")
+            self.assertNotEqual(new_home_tag, home_tag)
+            self.assertNotEqual(new_place_tag, place_tag)
+            changed = [(a, b) for a, b in zip(home + place_urls, new_home + new_place_urls) if a != b]
+            self.assertEqual([b.rsplit("/", 1)[1] for _, b in changed], ["app.js", "place.css"])
+            for stale, fresh in changed:
+                resp, data = self.request("GET", fresh)
+                self.assertEqual((resp.status, data), (200, files[fresh.rsplit("/", 1)[1]]))
+                self.assertGone(stale)  # the old fingerprint is never answered with the new bytes
+            # A cached page from before the release revalidates and gets the new one.
+            resp, _ = self.request("GET", "/", headers={"If-None-Match": home_tag})
+            self.assertEqual(resp.status, 200)
+        for _, fresh in changed:
+            self.assertGone(fresh)  # an old replica in a rolling deploy refuses the new one
+
+    def test_data_only_release_keeps_urls_and_page_etag(self):
+        home, place_urls = self.loads("/"), self.loads("/place/taco-uno")[1]
+        data = json.dumps(dict(FIXTURE, updated="2026-12-18")).encode()
+        with mock.patch.object(self.httpd.RequestHandlerClass, "app", self.released({"data.json": data})):
+            self.assertEqual(self.loads("/"), home)
+            self.assertEqual(self.loads("/place/taco-uno")[1], place_urls)
+
+    def test_pin_rewrites_only_exact_references_in_the_head(self):
+        app = self.httpd.RequestHandlerClass.app
+        self.assertEqual(app.pin('<p src="/app.js">'), '<p src="/app.js">')  # no head, no change
+        page = app.pin('<head><script src="/app.js" defer></script><link href="/app.js?x"></head>'
+                       '<body><a href="/app.js">x</a></body>')
+        head, body = page.split("</head>")
+        self.assertEqual(head, '<head><script src="%s" defer></script><link href="/app.js?x">' % app.urls["/app.js"])
+        self.assertEqual(body, '<body><a href="/app.js">x</a></body>')
 
     # -- MCP transport -------------------------------------------------------
 
@@ -470,6 +581,16 @@ class AtmosphereTest(unittest.TestCase):
 
 
 class FrontendTest(unittest.TestCase):
+    def test_reload_link_stays_until_the_first_render(self):
+        html = (SITE / "index.html").read_text()
+        at = html.index('id="reload"')
+        # A plain link to this same address, query included, that works with no script.
+        self.assertIn('<a href="">', html[at : html.index("</p>", at)])
+        js = (SITE / "app.js").read_text()
+        start = js[js.index("async function start()") :]
+        self.assertEqual(js.count('$("reload")?.remove()'), 1)
+        self.assertLess(start.index("render();"), start.index('$("reload")?.remove()'))
+
     def test_no_unsafe_dom_or_offsite_assets(self):
         js = (SITE / "app.js").read_text()
         html = (SITE / "index.html").read_text()
