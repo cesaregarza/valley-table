@@ -327,8 +327,10 @@ class ServerTest(unittest.TestCase):
             changed = [(a, b) for a, b in zip(home + place_urls, new_home + new_place_urls) if a != b]
             self.assertEqual([b.rsplit("/", 1)[1] for _, b in changed], ["app.js", "place.css"])
             for stale, fresh in changed:
-                resp, data = self.request("GET", fresh)
-                self.assertEqual((resp.status, data), (200, files[fresh.rsplit("/", 1)[1]]))
+                name = fresh.rsplit("/", 1)[1]
+                for path in (fresh, "/" + name):
+                    resp, data = self.request("GET", path)
+                    self.assertEqual((resp.status, data), (200, files[name]), path)
                 self.assertGone(stale)  # the old fingerprint is never answered with the new bytes
             # A cached page from before the release revalidates and gets the new one.
             resp, _ = self.request("GET", "/", headers={"If-None-Match": home_tag})

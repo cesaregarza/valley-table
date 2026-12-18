@@ -350,7 +350,7 @@ exact paths for the files the running process loaded are answered. Any other
 `/assets/` path is a 404 with `no-store`. The plain paths such as `/app.js`
 still work for pages loaded before a release. While the home page starts, it
 shows a plain reload link, which keeps the search and is removed once the
-guide has loaded and first shown its list.
+guide has loaded and the page has rendered for the first time.
 
 Live Explore phrases are on only when a release ships an index that passes
 `--check` and the operator mounts the dedicated key file. Without either, the
