@@ -67,6 +67,55 @@ test("a place with no price sits in no tier", () => {
   assert.equal(list.matching(POOL, picks()).some((it) => it.tier === null), true);
 });
 
+test("checked menus use place evidence for places, matching dishes for everything else", () => {
+  const records = ["sample", "dish", "name", "city", "street", "unchecked"].map((id) =>
+    ({ id, key: id, menus: id === "unchecked" ? 0 : 3, kinds: [], tier: 1 }));
+  const found = {
+    ids: new Set(records.map((it) => it.id)),
+    matches: new Map([
+      ["sample", { items: [{ anchor: "" }] }],
+      ["dish", { items: [{ anchor: "dish-0123456789abcdef" }] }],
+    ]),
+  };
+  const checked = () => list.matching(list.searchPool(records, found), picks([], [], true)).map((p) => p.key);
+  assert.deepEqual(checked(), ["dish"]); // older reply without place evidence
+  found.places = new Set(["name", "city", "street", "unchecked"]);
+  found.exact = new Set(["name"]);
+  assert.deepEqual(checked(), ["dish", "name", "city", "street"]);
+  assert.equal(list.countChoice(list.searchPool(records, found), picks(), "menus"), 4);
+  assert.equal(list.checkedHit(found, "name"), false);
+  assert.equal(list.checkedHit(found, "sample"), false);
+  const order = () => [...found.ids].sort((a, b) => list.searchRank(found, a) - list.searchRank(found, b));
+  assert.deepEqual(order(), ["name", "dish", "sample", "city", "street", "unchecked"]);
+  found.exact.clear();
+  assert.deepEqual(order(), ["dish", "sample", "name", "city", "street", "unchecked"]);
+});
+
+test("similar dishes follow changing restaurant picks without changing the cached answer", () => {
+  const dishes = POOL.map((it) => ({ it, m: { price: 1 } }));
+  assert.equal(list.similarMatches(dishes, picks([], [0])).length, 2);
+  assert.equal(list.similarMatches(dishes, picks(["ramen"], [0], true)).length, 1);
+  assert.equal(list.similarMatches(dishes, picks(["american"], [0])).length, 0);
+  assert.equal(list.similarMatches(dishes, picks(["american"], [0, 1, 2, 3])).length, 1);
+  assert.deepEqual(list.similarMatches(dishes, picks()), dishes);
+});
+
+test("query hints offer guide tiers, moods, cities and listed hours", () => {
+  const hint = (q) => list.searchHint(q, [10, 15, 25], { date: "Date night" });
+  assert.deepEqual(hint(" tacos UNDER $10 "), { q: "tacos", price: [0] });
+  assert.deepEqual(hint("tacos $10"), { q: "tacos", price: [0] });
+  assert.deepEqual(hint("wings under $15"), { q: "wings", price: [0, 1] });
+  assert.deepEqual(hint("$$"), { q: "", price: [1] });
+  assert.deepEqual(hint("pizza under $12"), { q: "pizza", price: [] });
+  assert.deepEqual(hint("date   Night"), { mood: "date" });
+  assert.deepEqual(hint("tacos near me"), { q: "tacos", city: true, hours: false });
+  assert.deepEqual(hint("open now near me"), { q: "", city: true, hours: true });
+  assert.deepEqual(hint("pizza open now in Pharr"), { q: "pizza in Pharr", city: false, hours: true });
+  assert.equal(hint("tacos 10th Street"), null);
+  assert.equal(hint("Near Mercedes"), null);
+  assert.equal(hint("hamburger"), null);
+});
+
 // The page's picks while the Brunch mood is shown: choosing a mood clears everything else.
 const inMood = (more = {}) => ({ q: "", ...picks(), mood: "brunch", ...more });
 

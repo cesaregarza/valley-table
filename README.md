@@ -2,8 +2,8 @@
 
 Valley Table is a guide to restaurants in McAllen and the Texas Rio Grande
 Valley. This repository holds the web service, its tests, the offline menu
-importer and the offline Explore index builder. All of it uses only the Python
-3.13 standard library and has no third-party dependencies.
+importer and the offline Explore index builder. The service and offline tools
+use only the Python 3.13 standard library. The site uses plain JavaScript.
 
 The guide data in `site/data.json` is a reviewed snapshot. It changes only
 through a pull request, and the server never edits it.
@@ -59,11 +59,19 @@ when the row's own `food` line names it. The top-level `food` list is the
 selector's tree, `limits` holds the upper bounds of the first three price
 tiers, and the `explore` flag says whether live Explore phrases are on.
 
-The search page sends its query to `/api/search`, which uses the same matcher as
-the MCP `search_restaurants` tool without filters or paging. The restaurant ids
-it returns are the same as before. A method word such as fried, grilled or a la
-parrilla matches only items whose source states that method for the main food
-of the dish. Ordinary search is exact and local: it never calls a provider.
+The search page sends ordinary queries to `/api/search`, which uses the same
+matcher as the MCP `search_restaurants` tool without filters or paging. It
+recognizes common street abbreviations such as N 10th St for North 10th
+Street, TX or Texas after a known city, and plurals such as pizzas and
+sandwiches. A method word such as fried, grilled or a la parrilla matches
+only items whose source states that method for the main food of the dish.
+Ordinary search stays local and never calls a provider.
+
+The reply keeps `ids` in guide order and `matches` for menu evidence. Two
+additional arrays of ids let the page distinguish how a place matched.
+`places` covers searches satisfied by a name, brand, city or address.
+`exact` identifies full restaurant or brand names. The page can also read an
+older reply without these fields.
 
 ## Evidence and source links
 
@@ -134,6 +142,17 @@ address with a query string, and Back returns to the start page.
 - **Counts.** The number beside a choice is how many restaurants the list would
   hold with that choice and the picks in every other control. Locations of one
   brand count as one restaurant. A choice that would show nothing is dimmed.
+- **With a checked menu.** For a place search or when browsing, any checked
+  item at the location counts. A dish search requires a matching checked item.
+  Earlier samples never qualify.
+- **Search order.** Exact names appear first, then matching checked items.
+  The guide's order breaks ties. Choosing a price or alphabetical sort takes
+  precedence over both.
+- **Search suggestions.** A budget like "tacos under $10" or "$$" offers a
+  price filter. A mood like "date night" offers the corresponding mood button
+  when ordinary search has no results. "Near me" offers a city picker and
+  "open now" points to listed hours. The guide uses no device location and
+  cannot confirm current availability.
 - **The list** grows by a fixed step with a "Show more" button and says how
   many it shows. At its end it offers each pick to drop, with the size of the
   wider list.
@@ -150,18 +169,24 @@ rules for which restaurants fit the picks and for every count are in
 The list's address holds the picks: `q` for the search, `food` and `price` as
 comma-separated lists (price tiers count from 1), `menus=1`, `sort`, or `mood`
 alone. `/?show=all` is the whole list. The start page keeps its address bare.
+Back restores the number of rows shown, expanded branches, scroll position
+and selected link once the results arrive. When the link came from Similar
+dishes, the page keeps the returned suggestions in the history entry so
+Back can restore them without another Explore request.
 
 ## Explore
 
-Explore looks across every checked menu item in the guide, apart from the picks
-on the page. The page reaches it two ways.
+Explore looks across every checked menu item in the guide. The page reaches
+it two ways.
 
 - **Similar dishes**, a panel under the results of a search. Nothing happens
   until the visitor presses its button. When live phrases are on, the press
   sends the phrase for a live ranking, as described under
   [Privacy and provider behavior](#privacy-and-provider-behavior). When they
   are off, the words are matched against menus in the guide and nothing leaves
-  the server. The page shows no notice either way.
+  the server. The page applies the current food and price picks to the
+  restaurants in the returned suggestions, including when a pick changes.
+  Price uses the estimated meal per person. A dish can cost more or less.
 - **A mood button**: Comfort food, For sharing, Sweet tooth, Date night or
   Brunch. Moods match dish names against fixed food lists on the server and
   never call OpenAI. A mood is a list of its own, so choosing one clears the
@@ -328,6 +353,15 @@ The tests need no key. The second command tests the list rules in
 `main`. When
 `site/menu.idx` is present it also checks, offline and without a key, that the
 index matches the current `site/data.json`.
+
+For the optional browser checks, run the local server with
+`PUBLIC_URL=http://127.0.0.1:8080` and no `VALLEY_TABLE_OPENAI_KEY_FILE`.
+In an environment with Playwright and Chromium available, run
+`node tests/diner.browser.cjs 8080`. Set `CHROMIUM` to the executable path
+to use a system installation. These phone and desktop checks exercise
+keyboard selection, filters, delayed searches on Back and the opt-in
+Explore controls. The browser allows only loopback requests and blocks
+live Explore phrases.
 
 ## Offline tools
 
