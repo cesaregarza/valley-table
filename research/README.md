@@ -87,6 +87,12 @@ It must stay under 620000 bytes so the snapshot stays small when deployed.
 After a snapshot changes, rebuild the Explore index, or leave it out of the
 release. The server refuses an index that does not match the snapshot.
 
+## Address matching
+
+`geocode.py` matches catalog street addresses to an offline extract of Texas
+address points and writes new result files. It never touches the network or the
+snapshot. See [Address matching](geocoding.md).
+
 ## Explore index
 
 `build_index.py` writes `site/menu.idx`, the index live Explore phrases are
