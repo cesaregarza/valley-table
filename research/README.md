@@ -1,12 +1,83 @@
 # Valley Table offline tools
 
-Two offline tools that use only the Python standard library. The server serves
+Three offline tools that use only the Python standard library. The server serves
 only allowlisted files from `site/`, so this folder never ships with the site.
 
 - `import_menus.py` merges reviewed menu posts into the snapshot. It never
   touches the network or credentials.
 - `build_index.py` builds and checks the Explore index. See
   [Explore index](#explore-index).
+- `profiles.py` reconciles reviewed business profiles and dated observations.
+  It is offline and never edits the site snapshot.
+
+## Business profiles
+
+`profiles.py` uses a small catalog export as its identity boundary. The
+catalog can be a compact `{"branches": [...]}` object or the current
+`site/data.json`, whose top-level `restaurants` array is accepted directly.
+Each row needs the existing `id`, name, street and city. When a current row
+has no stored permalink, the canonical value is `/place/<id>`. Identity is
+never inferred from a name, chain, URL or address. Two tenants at one address
+remain two branch ids, while one reviewed brand profile may explicitly list
+several branch ids.
+
+The input contract has three JSON objects.
+
+- `{"branches": [...]}` is the compact catalog shape. Each branch has `id`,
+  `name`, `street`, `city` and optionally `permalink`. The alternative
+  `site/data.json` shape is `{"restaurants": [...]}` with the same identity
+  fields.
+- `{"profiles": [...]}` contains reviewed `website`, `menu` or eligible
+  `social` records. Each record has a stable profile `id` and names `kind`,
+  `scope`, `branch_ids`, `url`, a `review_state`, `reviewed_at`,
+  `last_successful_check` and public owner `evidence` source URLs.
+  `uncertain`, `rejected`, `failed` and lookalike matches remain review
+  history and are not public profiles.
+- `{"observations": [...]}` contains reviewed `menu`, `hours` or
+  `operating_status` records. Each record has a stable observation `id` and
+  names `field`, `affected_branch_ids`, the source URL, publication time when
+  known, observation time, effective dates and a value. Hours retain all seven
+  weekly entries. A `correct` record can name `replaces`. All source history
+  remains durable.
+
+Only verified records affect current state. Failed checks and generic
+promotional posts cannot refresh a field. Repeated observations of the same
+source fact are ignored. Conflicting verified values for one effective date
+are held for review. A changed street or city invalidates old branch-scoped
+claims. Unrelated catalog additions and reordering are safe. Existing
+permalinks cannot change. Current state is evaluated as of the explicit
+`--as-of YYYY-MM-DD` value when supplied. Future and expired observations do
+not become current, and temporary closures require an end date.
+
+The research result retains normalized evidence URLs and observation history,
+never copied post text or private evidence. `public_projection()` is the
+explicit allowlist. It includes branch id and permalink, reviewed profile
+URLs, current hours/status/menu values and per-field freshness. It does not
+export review notes, private evidence, copied posts or the observation
+history.
+
+The no-input baseline emits a zero-profile coverage report.
+
+```sh
+python3 -IB research/profiles.py --catalog site/data.json \
+    --as-of 2026-12-18 --out /tmp/profiles.json \
+    --public-out /tmp/profiles.public.json
+```
+
+Replay a synthetic or reviewed selection offline with the same catalog and
+`--as-of` date. The made-up cases live in
+[tests/test_profiles.py](../tests/test_profiles.py).
+
+```sh
+python3 -IB research/profiles.py --catalog site/data.json \
+    --profiles profiles.approved.json --observations observations.approved.json \
+    --previous /tmp/profiles.json --out /tmp/profiles.next.json \
+    --public-out /tmp/profiles.next.public.json --as-of 2026-12-18
+```
+
+Outputs must be new paths. Inputs and `site/data.json` are never overwritten.
+The command prints a deterministic coverage report, including catalog branch
+count even when no profiles or observations are supplied.
 
 ## Menu import
 
