@@ -595,6 +595,18 @@ class PlaceSearchTest(unittest.TestCase):
             for query in (direction + " Expressway 83", direction[0] + " Expy 83"):
                 self.assertEqual(guide.query_matches(query)["ids"], [rid])
 
+    def test_street_words_in_a_name_do_not_override_the_city(self):
+        guide = server.Guide({"restaurants": [
+            place("named", "7th Avenue Café", city="Mission", street="10 E 8th St", brand="Al’s Market"),
+            place("other", "Other Café", city="Pharr", street="50 S 7th Ave"),
+        ]}, ORIGIN)
+        for query in ("7th Avenue Cafe in Mission", "7th Avenue Cafe Mission, TX", "Als Market Mission"):
+            data = guide.query_matches(query)
+            self.assertEqual(data["places"], ["named"])
+            self.assertEqual((data["exact"], data["matches"]), ([], {}))
+        self.assertNotIn("named", guide.query_matches("7th Avenue Cafe in Pharr")["ids"])
+        self.assertEqual(guide.query_matches("7th Avenue")["places"], ["other"])
+
     def test_street_as_a_dish_word_survives_street_search(self):
         guide = server.Guide({"restaurants": [
             place("street", "Diner", street="100 Main St", menus=[group("https://example.com/main", "restaurant", [

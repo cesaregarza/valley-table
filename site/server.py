@@ -451,8 +451,14 @@ class Query:
         # restaurant names, street names and dishes.
         end = toks[:-1] if toks and toks[-1] in ("tx", "texas") else toks
         self.city = next((c for c in cities if end[-len(c):] == c), None)
+        self.local_name_key = ""
         if self.city:
             toks = end
+            name = toks[:-len(self.city)]
+            if name and name[-1] in LOCATION_JOINERS:
+                name = name[:-1]
+            if any(w not in SYNONYMS and w not in STOPWORDS for w in name):
+                self.local_name_key = "".join(name)
         # Require adjacent address words, so Suite N cannot satisfy N Main St.
         # Only rewrite those positions, preserving "street tacos on Main Street"
         # and leaving the city ("South Padre Island") out of street parsing.
@@ -628,8 +634,15 @@ class Guide:
         # Food and method words alone still require dish evidence, even at a
         # restaurant named "Fried Wings". A name match never invents a menu hit.
         exact = bool(q.words) and q.name_key in ix["name_keys"]
-        if not exact and ((q.city and q.city != ix["city"]) or not q.street <= ix["street"]):
-            return Match(False, [])
+        if not exact:
+            if q.city and q.city != ix["city"]:
+                return Match(False, [])
+            # A full name before the city can contain another street ("7th
+            # Avenue Cafe in Mission"). Keep the stricter method rule below.
+            if not q.methods and q.local_name_key in ix["name_keys"]:
+                return Match(True, [], place=True)
+            if not q.street <= ix["street"]:
+                return Match(False, [])
         if q.empty:
             return Match(True, [])
         if q.methods:
