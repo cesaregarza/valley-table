@@ -855,6 +855,11 @@ def hours_changes(base: object, new: object) -> list[str]:
     return changed
 
 
+def _hours_of(data: dict) -> list:
+    """Every branch's hours value in guide order, for comparing two guides with the same branches."""
+    return [r.get("hours") for r in data["restaurants"]]
+
+
 def snapshot_body(raw: bytes) -> bytes:
     """The guide bytes in a snapshot file, once its header line vouches for them. Raises ValueError."""
     head, sep, body = raw.partition(b"\n")
@@ -1122,8 +1127,9 @@ class App:
     def _read_snapshot(self) -> tuple[Asset, Guide] | None:
         """The verified guide in the snapshot file, or None when the file is the one last looked at.
 
-        Raises when the file is missing, oversized, damaged or differs from the bundled
-        guide in anything but weekly hours and the guide date. Each such file is reported
+        Raises when the file is missing, oversized, damaged, differs from the bundled
+        guide in anything but weekly hours and the guide date, or moves the guide date
+        without a real hours change. Each such file is reported
         once. A file counts as looked at only after its bytes were read, so a read that
         fails is tried again at the next look.
         """
@@ -1153,7 +1159,20 @@ class App:
         if body == asset.body:
             return asset, guide  # back on the bundled guide, as after a rollback to it
         data = strict_json(body)
-        hours_changes(bundled, data)
+        changed = hours_changes(bundled, data)
+        # The guide date moves only together with a real hours change. Against the
+        # bundled guide that means some branch's hours differ from it.
+        if not changed and _exact(data.get("updated")) != _exact(bundled.get("updated")):
+            raise ValueError("guide date changed without an hours change")
+        # Against a snapshot already in use it means the hours are not simply the ones
+        # being served under a later day. Other hours, corrected or reverted, are welcome,
+        # and so is a return to an earlier snapshot, whose day is not later.
+        if self._data is not asset:
+            current = json.loads(self._data.body)
+            was, day = current.get("updated"), data.get("updated")
+            if (isinstance(was, str) and isinstance(day, str) and day > was
+                    and _exact(_hours_of(data)) == _exact(_hours_of(current))):
+                raise ValueError("guide date advanced without an hours change")
         return Asset(body, asset.content_type), Guide(data, self.guide.public_url)
 
 

@@ -181,7 +181,11 @@ change them. A refresh makes no model call.
 When the file is missing, damaged, too large, or changes anything beyond hours
 and the guide date, the site keeps the guide it is serving and writes one line
 to stderr naming the kind of failure. At startup that guide is the bundled one.
-A file counts as looked at only once its bytes were read. If opening or reading
+The site also holds the guide date to the rule above. A file whose date
+differs from the bundled guide while no hours differ from it is refused, and so
+is a file that carries the hours already being served under a later day. The
+exact bundled bytes, a return to an earlier snapshot and any real hours change
+are still taken. A file counts as looked at only once its bytes were read. If opening or reading
 it fails, the same file is tried again at the next look, and the guide in use
 stays. A database outage changes nothing for the site, since `pull` then leaves
 the file alone.

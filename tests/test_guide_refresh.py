@@ -140,6 +140,54 @@ class AppTest(Site):
         self.assertEqual(self.view(app).data.body, encode(edit(updated="2026-12-18", uno=NEW)))
         self.assertNotIn(str(self.snap), self.log.getvalue())
 
+    def test_a_date_only_file_at_first_start_falls_back_to_the_bundle(self):
+        self.put(edit(updated="2026-12-18"))  # sealed and well formed, yet no hours differ from the bundle
+        app = self.app()
+        view = self.view(app)
+        self.assertIs(app.guide, app._bundled[2])
+        self.assertEqual((view.data.body, view.guide.updated, view.summary["updated"]),
+                         (BUNDLED, "2026-12-17", "2026-12-17"))
+        self.assertEqual(self.log.getvalue(), "hours snapshot not used: ValueError\n")
+        self.put(edit(updated="2026-12-18", uno=NEW))  # the same day with a real change is taken
+        self.assertEqual((self.hours(app), self.view(app).guide.updated), (NEW, "2026-12-18"))
+
+    def test_the_guide_date_moves_only_with_an_hours_change(self):
+        app = self.app()
+        self.put(edit(updated="2026-12-18"))  # date only, against the bundled guide in use
+        self.assertEqual(self.view(app).data.body, BUNDLED)
+
+        good = edit(updated="2026-12-18", uno=NEW)
+        self.put(good)
+        self.assertEqual(self.view(app).data.body, encode(good))
+        # The hours already being served, under a later day, are a date-only advance.
+        for updated in ("2026-12-19", "2026-12-25"):
+            self.put(edit(updated=updated, uno=NEW))
+            view = self.view(app)
+            self.assertEqual((view.data.body, view.guide.updated, view.summary["updated"]),
+                             (encode(good), "2026-12-18", "2026-12-18"), updated)
+            self.assertEqual(view.mcp.tools["get_restaurant"]({"id": "uno"})["restaurant"]["hours"], NEW)
+        self.assertEqual(self.log.getvalue().count("hours snapshot not used: ValueError"), 3)
+
+        # Real hours changes still go through: a correction with a new day, one on the same day,
+        # a second branch, that branch reverted, and a return to an earlier snapshot and its day.
+        for data in (edit(updated="2026-12-19", uno=NEXT), edit(updated="2026-12-19", uno=NEW),
+                     edit(updated="2026-12-20", uno=NEW, dos=NEXT), edit(updated="2026-12-20", uno=NEW),
+                     good):
+            self.put(data)
+            self.assertEqual(self.view(app).data.body, encode(data), data["updated"])
+        # A date-only advance from that restored snapshot is refused like any other.
+        self.put(edit(updated="2026-12-21", uno=NEW))
+        self.assertEqual(self.view(app).data.body, encode(good))
+
+        # Rolling back to the exact bundled bytes always works, and the rule holds again from there.
+        self.put(BASE)
+        self.assertEqual(self.view(app).data.body, BUNDLED)
+        self.assertIs(app.guide, app._bundled[2])
+        self.put(edit(updated="2026-12-22"))
+        self.assertEqual((self.view(app).data.body, self.hours(app)), (BUNDLED, ""))
+        self.put(edit(updated="2026-12-22", dos=NEXT))
+        self.assertEqual(self.hours(app, "dos"), NEXT)
+
     def test_a_view_is_one_guide_on_one_day(self):
         app = self.app()
         with mock.patch.object(server.hours, "local_date", return_value=FRIDAY):
