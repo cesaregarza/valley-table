@@ -42,7 +42,7 @@ pages and MCP never leave the server.
 | --- | --- | --- |
 | `/` | GET | The guide home page |
 | `/place/<id>` | GET | A complete HTML page for one restaurant |
-| `/api/guide` | GET | Price band counts, the median estimate and one summary per restaurant, with hours for the current local day |
+| `/api/guide` | GET | Price tier limits and band counts, the median estimate, the food groups and one summary per restaurant, with hours for the current local day |
 | `/api/search?q=…` | GET | Restaurants and menu items matching the query, including cooking method words |
 | `/api/explore` | POST | Explore suggestions from checked menus, for one phrase or one mood |
 | `/api/restaurants` | GET | The original data file, unchanged |
@@ -51,8 +51,13 @@ pages and MCP never leave the server.
 
 `/api/guide` is the only list the page fetches. Each restaurant row carries
 `menuCount`, the number of checked menu items on its page, which drives the
-Checked menus filter. The top-level `explore` flag says whether live Explore
-phrases are on.
+"With a checked menu" pick, and `kinds`, the ids of the food groups and kinds
+it belongs to. Its `proof` maps each kind a dish put it in to what names that
+dish there: `from` is `menu` for a checked item, with its `dish`, `price` and
+`anchor`, `sample` for an earlier sample, with its `dish` and `price`, or `note`
+when the row's own `food` line names it. The top-level `food` list is the
+selector's tree, `limits` holds the upper bounds of the first three price
+tiers, and the `explore` flag says whether live Explore phrases are on.
 
 The search page sends its query to `/api/search`, which uses the same matcher as
 the MCP `search_restaurants` tool without filters or paging. The restaurant ids
@@ -109,23 +114,62 @@ searchable, including filler such as "diners" and dish words outside the guide's
 food list, such as brisket. `/api/restaurants` serves the data file unchanged,
 invalid notes included.
 
+## The home page
+
+The page opens on a start page with no list: the search box, four price tiers,
+a food line, five moods and one button that shows the list. The list opens from
+that button, from a search, from a pick under the search box or from any
+address with a query string, and Back returns to the start page.
+
+- **Food.** The selector lists nine groups, each with the kinds inside it. A
+  kind may sit in more than one group, such as ramen in Asian and in Noodles,
+  and has the same restaurants in each. A kind that names a dish counts every
+  restaurant with that dish on its menu, in its dish line or in its
+  description, whatever the restaurant's cuisine. Several food picks widen the
+  list. Typing in the selector or in the main search box offers the kinds whose
+  names match.
+- **Price.** The four tiers are the priced bands under
+  [Hours and prices](#hours-and-prices), shown as $ to $$$$. A place with no
+  estimate has no tier and drops out when a tier is picked.
+- **Counts.** The number beside a choice is how many restaurants the list would
+  hold with that choice and the picks in every other control. Locations of one
+  brand count as one restaurant. A choice that would show nothing is dimmed.
+- **The list** grows by a fixed step with a "Show more" button and says how
+  many it shows. At its end it offers each pick to drop, with the size of the
+  wider list.
+- **A card** names a dish only as the reason the restaurant is listed: the menu
+  items a search found, or, under a picked dish, the item that names it, marked
+  as on the menu, in an earlier sample or in the guide's notes. A place's own
+  dish line stays on its place page.
+
+The groups and kinds are one table in `site/foods.py`, and the server works out
+each restaurant's kinds from the guide data when it builds `/api/guide`. The
+rules for which restaurants fit the picks and for every count are in
+`site/list.js`, which the page loads before `site/app.js`.
+
+The list's address holds the picks: `q` for the search, `food` and `price` as
+comma-separated lists (price tiers count from 1), `menus=1`, `sort`, or `mood`
+alone. `/?show=all` is the whole list. The start page keeps its address bare.
+
 ## Explore
 
-An Explore button beside the main search opens a dialog that looks across every
-checked menu item in the guide, apart from the filters on the page. It offers
-two separate ways in.
+Explore looks across every checked menu item in the guide, apart from the picks
+on the page. The page reaches it two ways.
 
-- **A phrase**, such as "something crispy to share", typed and sent by hand.
-  The phrase box always works. When live phrases are on, a note under the box
-  says, before anything is sent, that finding dishes shares the phrase with
-  OpenAI. When they are off, the note says phrases are matched by words in the
-  guide's menus and nothing is sent to OpenAI.
+- **Similar dishes**, a panel under the results of a search. Nothing happens
+  until the visitor presses its button. When live phrases are on, the press
+  sends the phrase for a live ranking, as described under
+  [Privacy and provider behavior](#privacy-and-provider-behavior). When they
+  are off, the words are matched against menus in the guide and nothing leaves
+  the server. The page shows no notice either way.
 - **A mood button**: Comfort food, For sharing, Sweet tooth, Date night or
   Brunch. Moods match dish names against fixed food lists on the server and
-  never call OpenAI.
+  never call OpenAI. A mood is a list of its own, so choosing one clears the
+  other picks, and a search or a pick made while a mood is shown leaves the
+  mood.
 
-Both come with a note that suggestions are based on dishes only and do not
-verify ambience or dietary safety.
+Suggestions are based on dish names only and do not verify ambience or dietary
+safety. The panel says so when it finds nothing.
 
 The page posts one of these to `/api/explore` as `application/json`:
 
@@ -140,7 +184,8 @@ search, including the anchor. The page looks up each place by id in the
 `/api/guide` data it already holds.
 
 - **Direct matches** are checked items that the ordinary search matches for the
-  phrase. They always come first and are labelled apart.
+  phrase. They always come first. The page already lists them as the search
+  results, so the Similar dishes panel shows the related list only.
 - **Related suggestions** are ranked from checked dish names and their stated
   cooking methods only. Foods, food families, cooking methods and moods named
   in the phrase first narrow the candidates, and a named method must be stated
@@ -182,10 +227,11 @@ needs with the restaurant.
 
 ### Privacy and provider behavior
 
-Nothing is sent to OpenAI until a visitor submits a phrase while live phrases
-are on. Local phrases, refused phrases and moods are never sent. The phrase travels
-in the POST body, never in a URL, and request logs record only the method, path
-and status. The server normalizes the phrase (Unicode NFKC, case folded, spaces
+Nothing is sent to OpenAI until a visitor asks for similar dishes while live
+phrases are on. Local phrases, refused phrases and moods are never sent. The
+phrase is the visitor's search, so it is in the page address like any search.
+It reaches `/api/explore` in the POST body, and request logs record only the
+method, the path without its query string and the status. The server normalizes the phrase (Unicode NFKC, case folded, spaces
 collapsed) and sends that text alone to the OpenAI embeddings API
 (`text-embedding-3-small`, 256 dimensions), with no visitor address, cookie or
 other request detail. The result vector is kept in process memory, keyed by a
@@ -241,7 +287,8 @@ for that place shows as unclear. A missing day is never taken as closed.
 The price field estimates one meal per person before tax, tips and fees. Price
 bands are under $10, $10 to under $15, $15 to under $25, $25 and over, and no
 price. Bands use the unrounded estimate, so rounding on the page never moves a
-place into another band.
+place into another band. The home page shows the four priced bands as the
+tiers $ to $$$$ and reads their limits from `/api/guide`.
 
 ## Design, fonts and CSP
 
@@ -272,10 +319,13 @@ of a running server, such as `http://127.0.0.1:8080/mcp` locally. Requests need
 
 ```sh
 python3 -B -m unittest discover -s tests
+node --test tests/list.test.js
 ```
 
-The tests need no key. GitHub Actions runs them on Python 3.13 and checks
-JavaScript syntax for every pull request and every push to `main`. When
+The tests need no key. The second command tests the list rules in
+`site/list.js` and needs Node 20 or later. GitHub Actions runs both, on Python
+3.13, and checks JavaScript syntax for every pull request and every push to
+`main`. When
 `site/menu.idx` is present it also checks, offline and without a key, that the
 index matches the current `site/data.json`.
 

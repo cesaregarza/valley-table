@@ -75,8 +75,9 @@ class SummaryTest(unittest.TestCase):
             rec("e", name="E", price=12, cuisine="Pho"),
         )
         s = catalog.summary(g, THURSDAY)
-        self.assertEqual(set(s), {"updated", "today", "bands", "median", "restaurants"})
+        self.assertEqual(set(s), {"updated", "today", "limits", "bands", "median", "restaurants"})
         self.assertEqual((s["updated"], s["today"]), ("2026-12-18", "2026-12-17"))
+        self.assertEqual(s["limits"], [10, 15, 25])  # the page draws its price tiers from these
         self.assertEqual(s["bands"], [1, 2, 0, 1, 1])
         self.assertAlmostEqual(s["median"], 13.3)
         for it in s["restaurants"]:
