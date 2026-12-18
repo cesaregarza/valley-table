@@ -67,6 +67,27 @@ test("a place with no price sits in no tier", () => {
   assert.equal(list.matching(POOL, picks()).some((it) => it.tier === null), true);
 });
 
+// The page's picks while the Brunch mood is shown: choosing a mood clears everything else.
+const inMood = (more = {}) => ({ q: "", ...picks(), mood: "brunch", ...more });
+
+test("a mood holds while nothing else is asked for", () => {
+  assert.equal(list.moodKept(inMood()), "brunch");
+  assert.equal(list.moodKept({ q: "", ...picks(), mood: "" }), "");
+});
+
+test("a search typed while a mood is shown leaves the mood", () => {
+  assert.equal(list.moodKept(inMood({ q: "brisket" })), "");
+});
+
+test("a kind picked under the search box while a mood is shown leaves the mood", () => {
+  assert.equal(list.moodKept(inMood({ food: new Set(["ramen"]) })), "");
+});
+
+test("a price or a checked-menu pick beside a mood leaves the mood", () => {
+  assert.equal(list.moodKept(inMood({ price: new Set([1]) })), "");
+  assert.equal(list.moodKept(inMood({ menus: true })), "");
+});
+
 test("tiers come from the unrounded price and the server's limits", () => {
   const limits = [10, 15, 25];
   const cases = [[0, 0], [9.99, 0], [10, 1], [14.6, 1], [15, 2], [24.99, 2], [25, 3], [180, 3], [null, null]];

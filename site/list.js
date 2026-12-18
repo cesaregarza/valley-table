@@ -3,7 +3,8 @@
 // many restaurants a further choice would show, and which food kinds match typed text. The page loads
 // this file before app.js. The tests load it in Node.
 //
-// picks is { food: Set of group and kind ids, price: Set of tier indexes, menus: boolean }.
+// picks is { food: Set of group and kind ids, price: Set of tier indexes, menus: boolean }. The page's
+// picks also hold q, the typed search, and mood, the id of a chosen mood or "".
 // A location is { key, kinds, tier, checked }. Locations of one brand share a key and count once.
 (function (api) {
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -39,6 +40,12 @@
   // picks are left out, so the number beside a choice is the list that choice alone would give.
   function countChoice(pool, picks, facet, value) {
     return restaurants(pool.filter((it) => fits(it, picks, facet) && HAS[facet](it, value)));
+  }
+
+  // A mood is a list of its own, apart from every other pick, and choosing one clears the rest. A
+  // search or a pick beside a mood was therefore made after it, and the mood gives way.
+  function moodKept(picks) {
+    return picks.q || picks.food.size || picks.price.size || picks.menus ? "" : picks.mood;
   }
 
   // Tier index from the unrounded price: 0 below the first limit, up to limits.length at or above
@@ -87,5 +94,5 @@
     return [...hits.values()].sort((a, b) => a.rank - b.rank).map(({ id, label, groups }) => ({ id, label, groups }));
   }
 
-  return { fits, restaurants, matching, countChoice, tierOf, tiers, suggest };
+  return { fits, restaurants, matching, countChoice, moodKept, tierOf, tiers, suggest };
 })());

@@ -164,7 +164,9 @@ on the page. The page reaches it two ways.
   the server. The page shows no notice either way.
 - **A mood button**: Comfort food, For sharing, Sweet tooth, Date night or
   Brunch. Moods match dish names against fixed food lists on the server and
-  never call OpenAI.
+  never call OpenAI. A mood is a list of its own, so choosing one clears the
+  other picks, and a search or a pick made while a mood is shown leaves the
+  mood.
 
 Suggestions are based on dish names only and do not verify ambience or dietary
 safety. The panel says so when it finds nothing.

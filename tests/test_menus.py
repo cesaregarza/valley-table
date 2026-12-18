@@ -608,6 +608,11 @@ class MenuFrontendTest(unittest.TestCase):
         self.assertIn("PAGE = { phone: 10, wide: 20 }", js)
         # The list rules and every count come from /list.js, never a second copy here.
         self.assertIn("globalThis.ValleyList", js)
+        # Every change of picks, typed or pressed, settles through one function. It drops a mood
+        # once anything else is asked for, so a search made from a mood runs as a search.
+        self.assertEqual(js.count("state.mood = moodKept(state)"), 1)
+        self.assertRegex(js, r"function changed\(enter\) \{\s+settlePicks\(\);")
+        self.assertIn("picks.mood = moodKept(picks)", js)
         # Matching dish evidence keeps its price, methods and channel, up to the server's three.
         for label in ("Restaurant menu", "Pickup menu", "Delivery app", "Public listing", "Earlier sample"):
             self.assertIn(label, js)

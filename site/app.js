@@ -3,7 +3,7 @@
 // textContent or setAttribute. Place links are /place/ID, built with encodeURIComponent.
 // The list rules and every count come from /list.js, which loads first.
 (() => {
-  const { restaurants, matching, countChoice, tierOf, tiers, suggest } = globalThis.ValleyList;
+  const { restaurants, matching, countChoice, moodKept, tierOf, tiers, suggest } = globalThis.ValleyList;
   const PAGE = { phone: 10, wide: 20 }; // rows added per step of the list
   const MAX_Q = 120;
   const SEARCH_CACHE = 40;
@@ -256,17 +256,17 @@
     const p = new URLSearchParams(location.search);
     const ids = (name) => (p.get(name) || "").split(",").filter(Boolean);
     const tierCount = guide.tiers.length;
-    return {
-      view: location.search.length > 1 ? "list" : "start",
-      picks: {
-        q: (p.get("q") || "").trim().slice(0, MAX_Q),
-        food: new Set(ids("food").filter((id) => guide.labels.has(id))),
-        price: new Set(ids("price").map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= tierCount).map((n) => n - 1)),
-        menus: guide.menus && p.get("menus") === "1",
-        sort: ["price", "name"].includes(p.get("sort")) ? p.get("sort") : "",
-        mood: Object.hasOwn(VIBES, p.get("mood")) ? p.get("mood") : "",
-      },
+    const picks = {
+      q: (p.get("q") || "").trim().slice(0, MAX_Q),
+      food: new Set(ids("food").filter((id) => guide.labels.has(id))),
+      price: new Set(ids("price").map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= tierCount).map((n) => n - 1)),
+      menus: guide.menus && p.get("menus") === "1",
+      sort: ["price", "name"].includes(p.get("sort")) ? p.get("sort") : "",
+      mood: Object.hasOwn(VIBES, p.get("mood")) ? p.get("mood") : "",
     };
+    // The page writes a mood's address with nothing else in it. In any other address the picks win.
+    picks.mood = moodKept(picks);
+    return { view: location.search.length > 1 ? "list" : "start", picks };
   }
 
   // The start page keeps its picks out of the address. The list always has a query string, so a
@@ -1003,17 +1003,19 @@
     }
   }
 
-  // A query still waiting on its debounce counts as typed.
-  function takeTyped() {
+  // A query still waiting on its debounce counts as typed. The search box stays in view while a
+  // mood is shown, so a search or a pick made there leaves the mood and runs as its own list.
+  function settlePicks() {
     if (timer) state.q = ui.q.value.trim().slice(0, MAX_Q);
     clearTimeout(timer);
     timer = 0;
+    state.mood = moodKept(state);
   }
 
   // A change of picks starts again from the first step of the list. With enter, a change made on
   // the start page also opens the list.
   function changed(enter) {
-    takeTyped();
+    settlePicks();
     const entering = Boolean(enter) && view === "start";
     if (entering) view = "list";
     shown = page();
@@ -1187,7 +1189,7 @@
         const a = e.target.closest("a[data-id]");
         if (!a) return;
         if (timer) {
-          takeTyped();
+          settlePicks();
           writeUrl(false);
         }
         saveView(a.dataset.id);
