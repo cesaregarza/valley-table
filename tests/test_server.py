@@ -1,5 +1,5 @@
-"""Tests for helm/mcallen/site/server.py. Run with
-python3 -m unittest discover -s helm/mcallen/tests
+"""Tests for site/server.py. Run with
+python3 -m unittest discover -s tests
 They use a small fixture, not the published data.json.
 """
 
@@ -13,6 +13,8 @@ import socket
 import tempfile
 import threading
 import unittest
+from datetime import date
+from unittest import mock
 
 SITE = pathlib.Path(__file__).resolve().parent.parent / "site"
 spec = importlib.util.spec_from_file_location("valley_server", SITE / "server.py")
@@ -54,7 +56,7 @@ FIXTURE = {
         place("taco-uno", "Taquería Uno", "McAllen", "recent", 9, [("Tacos de trompo", 2.5)]),
         place("pho-mission", "Pho Mission", "Mission", "recent", 14, [("Pho tai", 13)], cuisine="Vietnamese"),
         place("old-diner", "Old Diner", "McAllen", "unknown", None, service=None),
-        place("bbq-pharr", "Pharr BBQ", "Pharr", "indirect", 18, food="Brisket by the pound"),
+        place("bbq-pharr", "Pharr BBQ", "Pharr", "indirect", 18, food="Brisket by the pound", brand="Pharr BBQ"),
     ]
     + [place("filler-%02d" % i, "Cafe %02d" % i, "Edinburg", "indirect", 11) for i in range(20)],
 }
@@ -66,7 +68,7 @@ class ServerTest(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
         root = pathlib.Path(cls.tmp)
-        for name in ("index.html", "app.js", "style.css", "favicon.svg"):
+        for name in {name for name, _ in server.ASSETS.values()} - {"data.json"}:
             shutil.copy(SITE / name, root / name)
         (root / "data.json").write_bytes(FIXTURE_BYTES)
         cls.httpd = server.make_server(str(root), "127.0.0.1", 0, ORIGIN, [ORIGIN])
@@ -133,6 +135,78 @@ class ServerTest(unittest.TestCase):
         self.assertIn(b"Valley Table", data)
         resp, _ = self.request("GET", "/place/nope")
         self.assertEqual(resp.status, 404)
+
+    def test_place_renders_known_ids_only(self):
+        with mock.patch.object(server.hours, "local_date", return_value=date(2030, 1, 7)), \
+                mock.patch.object(server.place, "render", return_value="<p>&lt;page&gt;</p>") as render:
+            for path in ("/place/nope", "/place/", "/place/taco-uno/x", "/place/%2e%2e%2fserver.py"):
+                resp, data = self.request("GET", path)
+                self.assertEqual((resp.status, data), (404, b"Not found\n"), path)
+            render.assert_not_called()
+            resp, data = self.request("GET", "/place/taco%2Duno")
+            self.assertEqual((resp.status, data), (200, b"<p>&lt;page&gt;</p>"))
+            self.assertEqual(resp.getheader("Content-Type"), "text/html; charset=utf-8")
+            self.request("GET", "/place/taco-uno")
+            render.assert_called_once()
+            g, rid, summary = render.call_args.args
+            self.assertEqual((rid, summary["today"]), ("taco-uno", "2030-01-07"))
+            self.assertIs(g, self.httpd.RequestHandlerClass.app.guide)
+
+    def test_place_render_error_is_500(self):
+        with mock.patch.object(server.hours, "local_date", return_value=date(2030, 1, 8)), \
+                mock.patch.object(server.place, "render", side_effect=RuntimeError("boom")):
+            resp, data = self.request("GET", "/place/taco-uno")
+        self.assertEqual((resp.status, data), (500, b"Internal error\n"))
+
+    def test_api_guide(self):
+        resp, data = self.request("GET", "/api/guide")
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(resp.getheader("Content-Type"), "application/json; charset=utf-8")
+        self.assertEqual(resp.getheader("Cache-Control"), "no-cache")
+        s = json.loads(data)
+        self.assertEqual(s["updated"], "2026-12-17")
+        self.assertRegex(s["today"], r"^\d{4}-\d{2}-\d{2}$")
+        self.assertEqual(s["bands"], [1, 21, 1, 0, 1])
+        self.assertEqual(s["median"], 11)
+        self.assertEqual(len(s["restaurants"]), 24)
+        first = s["restaurants"][0]
+        self.assertEqual(set(first), {"id", "name", "brand", "street", "city", "cuisine", "food", "price",
+                                      "activity", "facets", "listed"})
+        brands = {it["id"]: it["brand"] for it in s["restaurants"]}
+        self.assertEqual((brands["bbq-pharr"], brands["taco-uno"]), ("Pharr BBQ", ""))
+        resp, data = self.request("HEAD", "/api/guide")
+        self.assertEqual((resp.status, data), (200, b""))
+
+    def test_api_guide_follows_the_local_date(self):
+        tags = set()
+        for day in (date(2030, 1, 9), date(2030, 1, 10)):
+            with mock.patch.object(server.hours, "local_date", return_value=day):
+                resp, data = self.request("GET", "/api/guide")
+            self.assertEqual(json.loads(data)["today"], day.isoformat())
+            tags.add(resp.getheader("ETag"))
+        self.assertEqual(len(tags), 2)
+
+    def test_new_assets_and_types(self):
+        types = {
+            "/base.css": "text/css; charset=utf-8",
+            "/place.css": "text/css; charset=utf-8",
+            "/geist.woff2": "font/woff2",
+            "/geist-mono.woff2": "font/woff2",
+        }
+        for path, ctype in types.items():
+            resp, _ = self.request("GET", path)
+            self.assertEqual((resp.status, resp.getheader("Content-Type")), (200, ctype), path)
+        self.assertIsNone(server.Asset(bytes(range(256)), "font/woff2").gzipped)
+        resp, data = self.request("GET", "/?band=1&city=McAllen&sort=price")
+        self.assertEqual((resp.status, data), (200, (SITE / "index.html").read_bytes()))
+
+    def test_csp_adds_only_font_src(self):
+        resp, _ = self.request("GET", "/")
+        self.assertEqual(resp.getheader("Content-Security-Policy"), (
+            "default-src 'none'; script-src 'self'; style-src 'self'; "
+            "img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; "
+            "form-action 'none'; frame-ancestors 'none'"
+        ))
 
     def test_unknown_paths_404(self):
         for path in ("/data.json", "/server.py", "/../server.py", "/site/index.html"):

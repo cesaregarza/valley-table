@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.DS_Store
+node_modules/
+
+# Private research inputs and importer output stay out of the repository.
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+research/private/

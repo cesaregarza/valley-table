@@ -1,5 +1,5 @@
-"""Tests for helm/mcallen/research/import_menus.py. Run with
-python3 -B -m unittest discover -s helm/mcallen/tests
+"""Tests for research/import_menus.py. Run with
+python3 -B -m unittest discover -s tests
 They build tiny synthetic databases and snapshots in temporary folders.
 """
 
