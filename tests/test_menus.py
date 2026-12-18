@@ -1,5 +1,5 @@
 """Dish-aware search over the optional menus groups. Run with
-python3 -m unittest discover -s helm/mcallen/tests
+python3 -m unittest discover -s tests
 They use a small fixture, not the published data.json.
 """
 
@@ -150,7 +150,8 @@ class MenuSearchTest(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
         root = pathlib.Path(cls.tmp)
-        for name in ("index.html", "app.js", "style.css", "favicon.svg"):
+        for name in ("index.html", "app.js", "style.css", "favicon.svg",
+                     "base.css", "place.css", "geist.woff2", "geist-mono.woff2"):
             shutil.copy(SITE / name, root / name)
         (root / "data.json").write_bytes(FIXTURE_BYTES)
         cls.httpd = server.make_server(str(root), "127.0.0.1", 0, ORIGIN, [ORIGIN])
@@ -575,13 +576,44 @@ class MenuFrontendTest(unittest.TestCase):
         self.assertIn("AbortController", js)
         self.assertNotRegex(js, r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(")
         self.assertNotRegex(js, r"fetch\((?![\"'`]/)")  # same-origin paths only
-        # Items carry a methods array only, shown one badge per method.
+        # Items carry a methods array only.
         self.assertNotRegex(js, r"\bm\.method\b")
         self.assertIn("methods(m.methods)", js)
+        # The home list loads once from /api/guide. Place pages are server-rendered links.
+        self.assertEqual(js.count('fetch("/api/guide"'), 1)
+        self.assertNotIn('fetch("/api/restaurants"', js)
+        self.assertIn('"/place/" + encodeURIComponent(id)', js)
+        self.assertNotIn("pushState", js)
+        self.assertRegex(js, r"\bPAGE = 20\b")
+        # Matching dish evidence keeps its price, methods and channel, up to the server's three.
+        for label in ("Restaurant menu", "Pickup menu", "Delivery app", "Public listing", "Earlier sample"):
+            self.assertIn(label, js)
+        self.assertNotRegex(js, r"setAttribute\(\s*[\"']style|\.style\.|cssText")
 
-    def test_search_is_discoverable(self):
+    def test_home_page_shape(self):
         html = (SITE / "index.html").read_text()
-        self.assertRegex(html, r'placeholder="[^"]*[Ff]ried wings')
+        self.assertIn('placeholder="Search places, dishes, streets"', html)
+        self.assertIn("Find what you want to eat.", html)
+        base, style = html.index('href="/base.css"'), html.index('href="/style.css"')
+        self.assertLess(base, style)
+        self.assertNotIn("/place.css", html)
+        self.assertIn('href="/favicon.svg"', html)
+        for anchor in ('id="about"', 'id="agents"', 'href="/#about"', 'href="/#agents"'):
+            self.assertIn(anchor, html)
+        self.assertEqual(html.count('href="/#about"'), 2)  # header About and footer link
+        for text in ("Powered by Baton", "Rio Grande Valley, Texas", "What the notes mean",
+                     "Not recently confirmed", "Unconfirmed, call first", "Show 20 more"):
+            self.assertIn(text, html)
+        self.assertNotRegex(html, r"\sstyle=|<style|\son[a-z]+=")
+        self.assertNotRegex(html, r"<script(?![^>]*src=\"/app\.js\")")
+        self.assertNotRegex(html, r"(src|href)=\"(https?:)?//")
+        self.assertNotRegex(html, r"alitas|parrilla")  # English-only page copy
+
+    def test_home_styles_are_local(self):
+        css = (SITE / "style.css").read_text()
+        self.assertIn("@media (min-width: 1100px)", css)
+        self.assertNotRegex(css, r"@import|url\(")
+        self.assertIn(".panel:target", css)  # About and For agents stay hidden until linked
 
     def test_prose_has_no_semicolons(self):
         self.assertNotIn(";", server.NOTES)

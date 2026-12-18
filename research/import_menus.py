@@ -5,7 +5,7 @@ Reads explicitly selected posts from a private SQLite snapshot in read-only
 mode, validates them, and merges the selected dishes into a copy of the public
 snapshot. Standard library only, no network. The site never imports this file.
 
-    python3 helm/mcallen/research/import_menus.py --db PRIVATE.db \
+    python3 research/import_menus.py --db PRIVATE.db \
         --conversation THREAD --selection APPROVED.json \
         --base snapshot.json --out new.json
 """

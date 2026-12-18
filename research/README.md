@@ -2,11 +2,12 @@
 
 `import_menus.py` merges operator-reviewed Baton menu posts into a copy of the
 public Valley Table snapshot. It is an offline tool that uses only the Python
-3.11 standard library. It never touches the network or credentials. The Helm
-chart ignores this folder, so it never ships with the site.
+standard library. It never touches the network or credentials. The server
+serves only allowlisted files from `site/`, so this folder never ships with the
+site.
 
 ```sh
-python3 helm/mcallen/research/import_menus.py --db PRIVATE.db \
+python3 -IB research/import_menus.py --db PRIVATE.db \
     --conversation THREAD --selection APPROVED.json \
     --base snapshot.json --out new.json
 ```
@@ -25,7 +26,7 @@ python3 helm/mcallen/research/import_menus.py --db PRIVATE.db \
    overwrites an existing file or one of its inputs.
 4. Inspect every selected source page and the diff of the new snapshot.
 5. Copy the reviewed output over `site/data.json` in a pull request and run
-   `python3 -B -m unittest discover -s helm/mcallen/tests` there.
+   `python3 -B -m unittest discover -s tests` there.
 
 Keep the database and selection file out of the repository.
 
@@ -74,4 +75,4 @@ of distinct allowed names in post order, empty when unknown, for example
 base must already use this form. No post text, message id, thread name, author
 or post time reaches the snapshot. Output uses the existing compact layout with
 one restaurant per line, `]}` closing the last line and one trailing newline.
-It must stay under 620000 bytes so the data ConfigMap stays small.
+It must stay under 620000 bytes so the snapshot stays small when deployed.
