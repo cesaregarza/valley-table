@@ -746,6 +746,7 @@
   }
 
   function dismiss(sheet) {
+    if (sheet === ui.narrow && ui.food.open) ui.food.close();
     sheet.close();
     if (sheet !== ui.narrow || !beforeNarrow) return;
     const saved = beforeNarrow;
@@ -1179,8 +1180,7 @@
     words() {
       state.q = foodView.typed.slice(0, MAX_Q);
       ui.q.value = state.q;
-      closeSheets();
-      changed(true);
+      ACTIONS.show();
     },
     show() {
       const narrow = ui.narrow.open;

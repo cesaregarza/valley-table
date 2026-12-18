@@ -95,10 +95,25 @@ async function exercise(browser, phone) {
     assert.ok(Math.abs(y - await position()) < 12);
     assert.equal(new URL(page.url()).searchParams.get("price"), null);
     await narrow.tap();
+    await at("#narrow [data-act=food-open]").tap();
+    await at("#food-show").tap();
+    assert.equal(await at("dialog[open]").count(), 0);
+    assert.ok(Math.abs(y - await position()) < 12);
+    await narrow.tap();
     await at("#narrow [data-tier='0']").tap();
     const expected = await at("#narrow-show").textContent();
     await at("#narrow-show").tap();
     assert.ok((await title()).startsWith(expected.replace("Show ", "")));
+    assert.ok(await at("#list-title").evaluate((el) => el === document.activeElement && el.getBoundingClientRect().top >= 0));
+    assert.ok(await at("#list .card-name").first().evaluate((el) => el.getBoundingClientRect().bottom < innerHeight));
+    await go("?q=tacos");
+    await narrow.tap();
+    await at("#narrow [data-act=food-open]").tap();
+    await at("#food-q").fill("pizza");
+    await at("#food [data-act=words]").tap();
+    await settle();
+    assert.equal(await at("dialog[open]").count(), 0);
+    assert.match(await title(), /pizza/);
     assert.ok(await at("#list-title").evaluate((el) => el === document.activeElement && el.getBoundingClientRect().top >= 0));
     assert.ok(await at("#list .card-name").first().evaluate((el) => el.getBoundingClientRect().bottom < innerHeight));
   }
