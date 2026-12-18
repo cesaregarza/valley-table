@@ -139,8 +139,9 @@ class PlaceTest(unittest.TestCase):
         self.assertIn('<link rel="canonical" href="https://guide.example/place/a">', html)
         self.assertLess(html.index('href="/base.css"'), html.index('href="/place.css"'))
         self.assertIn('href="/favicon.svg"', html)
-        self.assertIn('<a class="crumb" href="/?city=Edinburg">Edinburg</a>', html)
-        self.assertIn('href="/?city=Edinburg&amp;cuisine=Mexican"', html)
+        # Links back to the list search for the town and pick the food group of the place.
+        self.assertIn('<a class="crumb" href="/?q=Edinburg">Edinburg</a>', html)
+        self.assertIn('href="/?q=Edinburg&amp;food=mexican"', html)
         self.assertIn('href="/#about"', html)
         self.assertIn('href="/#agents"', html)
         self.assertIn("Powered by Baton", html)

@@ -170,12 +170,19 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(s["updated"], "2026-12-17")
         self.assertRegex(s["today"], r"^\d{4}-\d{2}-\d{2}$")
         self.assertEqual(s["bands"], [1, 21, 1, 0, 1])
+        self.assertEqual(s["limits"], [10, 15, 25])
         self.assertEqual(s["median"], 11)
         self.assertIs(s["explore"], False)
         self.assertEqual(len(s["restaurants"]), 24)
         first = s["restaurants"][0]
         self.assertEqual(set(first), {"id", "name", "brand", "street", "city", "cuisine", "food", "price",
-                                      "activity", "facets", "listed", "menuCount"})
+                                      "activity", "facets", "listed", "menuCount", "kinds"})
+        # The food tree for the selector, and each location's picks from it.
+        self.assertEqual([g["id"] for g in s["food"]], [g.id for g in server.foods.GROUPS])
+        picks = {g["id"] for g in s["food"]} | {k["id"] for g in s["food"] for k in g["kinds"]}
+        kinds = {it["id"]: it["kinds"] for it in s["restaurants"]}
+        self.assertTrue(all(found and set(found) <= picks for found in kinds.values()))
+        self.assertEqual(kinds["pho-mission"], ["asian", "noodles", "pho", "vietnamese"])
         self.assertEqual({it["menuCount"] for it in s["restaurants"]}, {0})
         brands = {it["id"]: it["brand"] for it in s["restaurants"]}
         self.assertEqual((brands["bbq-pharr"], brands["taco-uno"]), ("Pharr BBQ", ""))
@@ -195,6 +202,7 @@ class ServerTest(unittest.TestCase):
         types = {
             "/base.css": "text/css; charset=utf-8",
             "/place.css": "text/css; charset=utf-8",
+            "/list.js": "text/javascript; charset=utf-8",
             "/geist.woff2": "font/woff2",
             "/geist-mono.woff2": "font/woff2",
         }
@@ -202,8 +210,10 @@ class ServerTest(unittest.TestCase):
             resp, _ = self.request("GET", path)
             self.assertEqual((resp.status, resp.getheader("Content-Type")), (200, ctype), path)
         self.assertIsNone(server.Asset(bytes(range(256)), "font/woff2").gzipped)
-        resp, data = self.request("GET", "/?band=1&city=McAllen&sort=price")
-        self.assertEqual((resp.status, data), (200, (SITE / "index.html").read_bytes()))
+        # Any query string serves the page. An address from the earlier page still opens the list.
+        for path in ("/?food=ramen,mexican&price=1,2&menus=1", "/?band=1&city=McAllen&sort=price"):
+            resp, data = self.request("GET", path)
+            self.assertEqual((resp.status, data), (200, (SITE / "index.html").read_bytes()), path)
 
     def test_csp_adds_only_font_src(self):
         resp, _ = self.request("GET", "/")
@@ -459,7 +469,7 @@ class FrontendTest(unittest.TestCase):
         js = (SITE / "app.js").read_text()
         html = (SITE / "index.html").read_text()
         self.assertNotRegex(js, r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(")
-        self.assertNotRegex(html, r"<script(?![^>]*src=\"/app\.js\")")
+        self.assertNotRegex(html, r"<script(?![^>]*src=\"/(?:list|app)\.js\")")
         self.assertNotRegex(html, r"(src|href)=\"(https?:)?//")
         self.assertNotRegex(html, r"style=\"")
 

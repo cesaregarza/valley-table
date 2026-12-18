@@ -157,7 +157,7 @@ class MenuSearchTest(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
         root = pathlib.Path(cls.tmp)
-        for name in ("index.html", "app.js", "style.css", "favicon.svg",
+        for name in ("index.html", "app.js", "list.js", "style.css", "favicon.svg",
                      "base.css", "place.css", "geist.woff2", "geist-mono.woff2"):
             shutil.copy(SITE / name, root / name)
         (root / "data.json").write_bytes(FIXTURE_BYTES)
@@ -603,8 +603,11 @@ class MenuFrontendTest(unittest.TestCase):
         self.assertEqual(js.count('fetch("/api/guide"'), 1)
         self.assertNotIn('fetch("/api/restaurants"', js)
         self.assertIn('"/place/" + encodeURIComponent(id)', js)
-        self.assertNotIn("pushState", js)
-        self.assertRegex(js, r"\bPAGE = 20\b")
+        # Opening the list from the start page is the one new history entry, so Back returns there.
+        self.assertEqual(js.count("pushState"), 1)
+        self.assertIn("PAGE = { phone: 10, wide: 20 }", js)
+        # The list rules and every count come from /list.js, never a second copy here.
+        self.assertIn("globalThis.ValleyList", js)
         # Matching dish evidence keeps its price, methods and channel, up to the server's three.
         for label in ("Restaurant menu", "Pickup menu", "Delivery app", "Public listing", "Earlier sample"):
             self.assertIn(label, js)
@@ -612,7 +615,7 @@ class MenuFrontendTest(unittest.TestCase):
 
     def test_home_page_shape(self):
         html = (SITE / "index.html").read_text()
-        self.assertIn('placeholder="Search places, dishes, streets"', html)
+        self.assertIn('placeholder="Dish, craving, place or street"', html)
         self.assertIn("Find what you want to eat.", html)
         base, style = html.index('href="/base.css"'), html.index('href="/style.css"')
         self.assertLess(base, style)
@@ -621,13 +624,18 @@ class MenuFrontendTest(unittest.TestCase):
         for anchor in ('id="about"', 'id="agents"', 'href="/#about"', 'href="/#agents"'):
             self.assertIn(anchor, html)
         self.assertEqual(html.count('href="/#about"'), 2)  # header About and footer link
-        for text in ("Powered by Baton", "Rio Grande Valley, Texas", "What the notes mean",
-                     "Not recently confirmed", "Unconfirmed, call first", "Show 20 more"):
+        for text in ("Powered by Baton", "Rio Grande Valley, Texas", "Not recently confirmed",
+                     "Unconfirmed, call first", "Or a mood", "Narrow the list", "Widen the list", "Similar dishes"):
             self.assertIn(text, html)
+        # The start page, the list and both sheets ship in the page. The script fills them.
+        for part in ('id="start"', 'id="browse"', '<dialog class="sheet food" id="food"',
+                     '<dialog class="sheet narrow" id="narrow"'):
+            self.assertIn(part, html)
         self.assertNotRegex(html, r"\sstyle=|<style|\son[a-z]+=")
-        self.assertNotRegex(html, r"<script(?![^>]*src=\"/app\.js\")")
+        self.assertNotRegex(html, r"<script(?![^>]*src=\"/(?:list|app)\.js\")")
+        self.assertLess(html.index('src="/list.js"'), html.index('src="/app.js"'))  # app.js reads its exports
         self.assertNotRegex(html, r"(src|href)=\"(https?:)?//")
-        self.assertNotRegex(html, r"alitas|parrilla")  # English page copy, apart from one Explore example
+        self.assertNotRegex(html, r"alitas|parrilla")  # English page copy
 
     def test_home_styles_are_local(self):
         css = (SITE / "style.css").read_text()

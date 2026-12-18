@@ -38,6 +38,7 @@ if SITE_DIR not in sys.path:
 
 import catalog  # noqa: E402
 import discovery  # noqa: E402
+import foods  # noqa: E402
 import hours  # noqa: E402
 import place  # noqa: E402
 
@@ -146,6 +147,7 @@ SEGMENT_SPLIT = re.compile(r"[,.;:!?()\[\]/|&+]|\b(?:and|with|or|plus|y|con|o)\b
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/list.js": ("list.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/base.css": ("base.css", "text/css; charset=utf-8"),
     "/place.css": ("place.css", "text/css; charset=utf-8"),
@@ -572,6 +574,22 @@ class Guide:
                 out.append((r, hits))
         return out
 
+    def serving(self, phrase: str) -> set[str]:
+        """Ids whose menu items, cuisine line or description name this food.
+
+        The same word rules as match(), without its other routes: a word in the
+        name, street, city or atmosphere note never counts, so a taphouse is not
+        a pho restaurant. A stated cooking method needs a menu item, as in match().
+        """
+        q = Query(phrase)
+        ids = set()
+        for rid, ix in self.index.items():
+            on_menu = any(q.dish_hit(it, q.words) for it in ix["items"])
+            described = not q.methods and any(q.covers(seg, q.words) for seg in ix["segments"])
+            if on_menu or described:
+                ids.add(rid)
+        return ids
+
     @staticmethod
     def public_match(it: dict) -> dict:
         return {k: it[k] for k in ("dish", "price", "methods", "channel", "source", "checked", "kind")}
@@ -888,8 +906,10 @@ class App:
             if day != self._day:
                 summary = catalog.summary(self.guide, day)
                 summary["explore"] = self.explore_live
+                summary["food"], picks = foods.assign(self.guide, summary["restaurants"])
                 for it in summary["restaurants"]:
                     it["menuCount"] = self.guide.index[it["id"]]["menu_count"]
+                    it["kinds"] = picks[it["id"]]
                 body = json.dumps(summary, ensure_ascii=False, separators=(",", ":")).encode()
                 self._summary = summary
                 self._guide_json = Asset(body, "application/json; charset=utf-8")

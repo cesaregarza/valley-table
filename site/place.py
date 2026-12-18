@@ -17,6 +17,7 @@ from html import escape
 from urllib.parse import quote, urlencode, urlsplit
 
 import catalog
+import foods
 import hours
 
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -338,7 +339,7 @@ def header(city: str, name: str) -> str:
     ]
     if city:
         crumbs += [
-            '<a class="crumb" href="%s">%s</a>' % (esc(list_href(city=city)), esc(city)),
+            '<a class="crumb" href="%s">%s</a>' % (esc(list_href(q=city)), esc(city)),
             '<span class="sep" aria-hidden="true">/</span>',
         ]
     crumbs.append('<span class="crumb-here" aria-current="page">%s</span>' % esc(name))
@@ -727,7 +728,7 @@ def more_section(rows: list[dict], key: str, city: str, facet: str) -> str:
     if picked:
         out.append('<ul class="cards">%s</ul>\n' % "".join(card(x) for x in picked))
     label = "All %s in %s" % (k, city) if city else "All %s" % k
-    out.append('<a class="more-link" href="%s">%s</a>\n</section>\n' % (esc(list_href(city=city, cuisine=facet)), esc(label)))
+    out.append('<a class="more-link" href="%s">%s</a>\n</section>\n' % (esc(list_href(q=city, food=foods.FACET_PICK.get(facet, ""))), esc(label)))
     return "".join(out)
 
 
