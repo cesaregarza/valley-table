@@ -341,6 +341,17 @@ This repository has no deployment workflow. A release promotes one exact,
 reviewed Git revision of this repository into the operator chart in
 `cesaregarza/GarzAICluster`, through a separate pull request there.
 
+Pages and APIs keep their `no-cache` or `no-store` headers. The home and place
+pages load their scripts and styles from `/assets/<digest>/<name>`, where the
+digest is taken from the file's bytes at startup. A release that changes a file
+changes its URL, and a release that leaves it alone keeps the URL, so the edge
+can keep these responses as `public, max-age=31536000, immutable`. Only the
+exact paths for the files the running process loaded are answered. Any other
+`/assets/` path is a 404 with `no-store`. The plain paths such as `/app.js`
+still work for pages loaded before a release. While the home page starts, it
+shows a plain reload link, which keeps the search and is removed once the
+guide has loaded and the page has rendered for the first time.
+
 Live Explore phrases are on only when a release ships an index that passes
 `--check` and the operator mounts the dedicated key file. Without either, the
 release serves everything else, with Explore phrases matched locally and mood
