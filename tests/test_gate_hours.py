@@ -241,6 +241,34 @@ class Case(unittest.TestCase):
 
 
 class Pilots(Case):
+    def test_weekly_hours_reach_the_store_on_the_mcallen_calendar(self):
+        store = gate._sibling("guide_store")
+        # Give the publisher a real, verifiable index for one unchanged menu.
+        menu = {"source": url("R02"), "channel": "restaurant", "checked": "2026-12-10",
+                "items": [{"dish": "Taco Plate", "price": 9.99, "methods": []}]}
+        base = snapshot(R02={"menus": [menu]})
+        index = self.root / "menu.idx"
+        index.write_bytes(ug.semantic.pack(["Taco Plate"], [[1] * ug.semantic.DIM]))
+        for at, observed_day, release_day, lag in (
+            ("2026-12-19T00:45:00Z", "2026-12-18", "2026-12-18", 0),
+            ("2026-12-19T05:59:00Z", "2026-12-18", "2026-12-19", 1),
+            ("2026-12-19T06:00:00Z", "2026-12-19", "2026-12-19", 0),
+            ("2027-07-19T04:59:00Z", "2027-07-18", "2027-07-19", 1),
+            ("2027-07-19T05:00:00Z", "2027-07-19", "2027-07-19", 0),
+        ):
+            with self.subTest(at):
+                self.fresh()
+                self.base.write_bytes(base)
+                self.pilot.clock = dt.datetime.fromisoformat(at) - dt.timedelta(seconds=30)
+                self.pair()
+                out, _ = self.gate(now=self.pilot.clock, index=index)
+                release = store.load_release(out / "release")
+                self.assertEqual(store.check_change(base, release), ["R01"])
+                self.assertEqual((release.data["updated"], release.as_of), (observed_day, release_day))
+                entry, = json.loads((out / "release" / "review" / "audit.json").read_bytes())["entries"]
+                self.assertEqual((entry["observed_at"], entry["review_minutes"]), (at, 1))
+                self.assertEqual((entry["effective_from"], entry["release_days"]), (observed_day, lag))
+
     def test_four_round_pilot(self):
         first = self.pilot.wave("branch", [
             {"branch": "R01", "posts": [(proposal("R01"), None)]},

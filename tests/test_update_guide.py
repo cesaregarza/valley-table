@@ -303,6 +303,16 @@ class Menus(Case):
 
 
 class Review(Case):
+    def test_evening_hours_and_menu_use_their_own_observation_dates(self):
+        times = {"observed": "2026-12-18T00:45:00Z", "reviewed": "2026-12-18T01:00:00Z"}
+        batch = [self.change("c-hours", "hours", {"weekly": FULL_WEEK}, **times),
+                 self.price_edit(**times)]
+        out, _ = self.release("mixed", batch)
+        self.assertEqual(self.data(out)["updated"], "2026-12-18")
+        self.assertEqual(self.place(out)["menus"][0]["checked"], "2026-12-18")
+        self.assertEqual({e["kind"]: e["release_days"] for e in self.audit(out)["entries"]},
+                         {"hours": 1, "menu": 0})
+
     def test_simultaneous_proposals_for_one_branch(self):
         monday_off = dict(FULL_WEEK, monday="closed")
         batch = [

@@ -770,9 +770,12 @@ def build(base_raw: bytes, changes: list[dict], ledger: dict, as_of: dt.date) ->
     days = [snapshot["updated"]]
     for change, entry in live:
         if entry["status"] == "applied":
+            # Weekly hours share the gate's McAllen calendar, including after midnight UTC.
+            observed = change["observed"]
+            observed_day = hours.local_date(observed) if change["kind"] == "hours" else observed.date()
             entry["release_day"] = as_of.isoformat()
-            entry["release_days"] = max(0, (as_of - change["observed"].date()).days)
-            days.append(change["observed"].date().isoformat())
+            entry["release_days"] = max(0, (as_of - observed_day).days)
+            days.append(observed_day.isoformat())
     snapshot["updated"] = max(days)
 
     rendered = im.render(snapshot)
