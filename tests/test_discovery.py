@@ -488,7 +488,9 @@ class DonasTest(unittest.TestCase):
             rec("dona", "Las Doñas", groups=[("https://dona.example/menu", "restaurant", [
                 ("Combo Doñas Gorditas", 10, [])])]),
             rec("bakery", "Bakery", groups=[("https://bakery.example/menu", "restaurant", [
-                ("Glazed Donut", 2, []), ("Churros con Canela", 4, [])])]),
+                ("Glazed Donut", 2, [])])]),
+            rec("churreria", "Churrería", groups=[("https://churreria.example/menu", "restaurant", [
+                ("Churros con Canela", 4, [])])]),
         ])
 
     def test_not_sweet(self):
