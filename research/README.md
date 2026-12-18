@@ -305,7 +305,9 @@ Every proposal gets one status in the ledger and the report.
   included, whatever its status.
 
 The ledger also records minutes from observation to review and, for applied
-changes only, days from observation to release. Running the same batch again
+changes only, days from observation to release. For weekly `hours`, the guide
+date (`updated`) and release lag use the observation day in McAllen. Other
+changes keep their UTC observation dates. Running the same batch again
 on its own output with its ledger changes nothing. A proposal id reused with
 other content is refused.
 
