@@ -360,6 +360,100 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(json.loads(data)["result"], {})
 
 
+NOTE = {"note": "Lively crowd, a shaded patio, live music and late night tacos.", "checked": "2026-12-09",
+        "sources": ["https://reviews.example/chain-1"], "author": "Someone", "quote": "raw review"}
+
+
+class AtmosphereTest(unittest.TestCase):
+    def guide(self, *records):
+        return server.Guide({"restaurants": list(records)}, ORIGIN)
+
+    def records(self):
+        return [
+            place("chain-1", "Chain", "McAllen", "recent", 10, brand="Chain", atmosphere=NOTE,
+                  menus=[{"source": "https://chain.example/menu", "checked": "2026-12-01", "channel": "restaurant",
+                          "items": [{"dish": "Fried Chicken Plate", "price": 11, "methods": ["fried"]}]}]),
+            place("chain-2", "Chain", "McAllen", "recent", 10, brand="Chain"),
+            place("bad-note", "Other", "McAllen", "recent", 10,
+                  atmosphere={**NOTE, "sources": ["javascript:alert(1)"]}),
+            place("taco-uno", "Taqueria Uno", "McAllen", "recent", 9, [("Tacos de trompo", 2.5)]),
+        ]
+
+    def ids(self, guide, query, keep=None):
+        return [r["id"] for r, _ in guide.find(query, keep)]
+
+    def test_note_words_find_only_that_location(self):
+        g = self.guide(*self.records())
+        for query in ("patio", "live music", "lively McAllen", "Shaded patio", "the patio"):
+            with self.subTest(query=query):
+                self.assertEqual(self.ids(g, query), ["chain-1"])
+        self.assertEqual([hits for _, hits in g.find("live music")], [[]])
+
+    def test_note_needs_every_word_whole(self):
+        g = self.guide(*self.records())
+        for query in ("pat", "patio karaoke", "quiet", "zzzz"):
+            with self.subTest(query=query):
+                self.assertEqual(self.ids(g, query), [])
+
+    def test_note_sets_aside_only_whole_place_words(self):
+        olive = place("olive", "Olive Garden", "McAllen", "recent", 15,
+                      atmosphere={**NOTE, "note": "Diners mention soft background music."})
+        g = self.guide(olive, *self.records())
+        self.assertEqual(g.query_matches("live music")["ids"], ["chain-1"])
+        self.assertEqual([r["id"] for r in g.search({"query": "live music"})["results"]], ["chain-1"])
+        self.assertEqual(g.query_matches("olive music")["ids"], ["olive"])
+        self.assertEqual(g.query_matches("background music McAllen")["ids"], ["olive"])
+
+    def test_note_with_a_nonpublic_host_or_repeated_link_is_dropped(self):
+        for urls in (["https://www./reviews"], ["https://reviews..example/123"], ["https://localhost/reviews"],
+                     ["https://127.0.0.1/reviews"], ["https://reviews.local/1"],
+                     ["https://reviews.example", "https://reviews.example/"]):
+            with self.subTest(urls=urls):
+                g = self.guide(place("p", "Patio Place", "McAllen", "recent", 10, atmosphere={**NOTE, "sources": urls}))
+                self.assertNotIn("atmosphere", g.get({"id": "p"})["restaurant"])
+                self.assertEqual(g.query_matches("shaded")["ids"], [])
+                self.assertEqual(g.search({"query": "shaded"})["total"], 0)
+
+    def test_note_never_matches_food(self):
+        g = self.guide(*self.records())
+        self.assertEqual(self.ids(g, "tacos"), ["taco-uno"])
+        self.assertEqual(self.ids(g, "patio tacos"), [])
+        self.assertEqual(self.ids(g, "fried patio"), [])
+        self.assertEqual(g.query_matches("patio")["matches"], {})
+        plain = self.guide(*[{k: v for k, v in r.items() if k != "atmosphere"} for r in self.records()])
+        for query in ("chicken", "fried chicken", "tacos", "plate", "music chicken", "zzzz"):
+            with self.subTest(query=query):
+                self.assertEqual([(r["id"], hits) for r, hits in g.find(query)],
+                                 [(r["id"], hits) for r, hits in plain.find(query)])
+        self.assertEqual(self.ids(g, "fried chicken"), ["chain-1"])
+
+    def test_note_changes_nothing_else_in_the_index(self):
+        noted = self.guide(*self.records())
+        plain = self.guide(*[{k: v for k, v in r.items() if k != "atmosphere"} for r in self.records()])
+        for rid in plain.index:
+            a, b = dict(noted.index[rid]), dict(plain.index[rid])
+            self.assertEqual(b.pop("note"), frozenset())
+            a.pop("note")
+            self.assertEqual(a, b)
+        self.assertEqual(noted.index["bad-note"]["note"], frozenset())
+
+    def test_search_filters_still_apply(self):
+        g = self.guide(*self.records())
+        self.assertEqual(g.search({"query": "patio", "city": "McAllen"})["total"], 1)
+        self.assertEqual(g.search({"query": "patio", "city": "Pharr"})["total"], 0)
+        result = g.search({"query": "patio"})["results"][0]
+        self.assertNotIn("atmosphere", result)
+        self.assertEqual((result["matches"], result["matchCount"]), ([], 0))
+
+    def test_get_restaurant_returns_only_a_valid_note(self):
+        g = self.guide(*self.records())
+        self.assertEqual(g.get({"id": "chain-1"})["restaurant"]["atmosphere"],
+                         {"note": NOTE["note"], "checked": "2026-12-09", "sources": NOTE["sources"]})
+        for rid in ("chain-2", "bad-note"):
+            self.assertNotIn("atmosphere", g.get({"id": rid})["restaurant"])
+        self.assertIn("atmosphere", server.NOTES)
+
+
 class FrontendTest(unittest.TestCase):
     def test_no_unsafe_dom_or_offsite_assets(self):
         js = (SITE / "app.js").read_text()

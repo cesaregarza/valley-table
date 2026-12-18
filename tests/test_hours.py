@@ -114,6 +114,37 @@ class WeekTests(unittest.TestCase):
              ("6:30 am–8 pm",) * 5 + ("7 am–2 pm", N)),
         ])
 
+    def test_open_24_hours(self):
+        self.check([
+            ("Open 24 hours", ("24 hours",) * 7),
+            ("  Open 24 hours  ", ("24 hours",) * 7),
+        ])
+
+    def test_other_round_the_clock_wording_is_unclear(self):
+        cases = [
+            "open 24 hours",
+            "OPEN 24 HOURS",
+            "Open 24 Hours",
+            "Open  24 hours",
+            "Open 24 hours.",
+            "Open 24 hours daily",
+            "Daily 24 hours",
+            "Open 24/7",
+            "24/7",
+            "12am-12am",
+            "Daily 12am–12am",
+            "Daily midnight–midnight",
+            "Mon–Fri open 24 hours",
+            "Open 24 hours · Sun closed",
+            "Fri–Sat 24 hours · Sun–Thu 6am–11pm",
+            "Open 24 hours (directory listing)",
+            "Open 24 hours, per the restaurant site",
+            "Open 24 hours except holidays",
+        ]
+        for raw in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(hours.week(raw), UNCLEAR)
+
     def test_unclear(self):
         cases = [
             "Restaurant site lists daily 4pm–11pm · another listing says Sunday closed",

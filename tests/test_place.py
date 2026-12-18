@@ -392,5 +392,105 @@ class PlaceTest(unittest.TestCase):
             self.page([record("a", "Alpha")], "missing")
 
 
+NOTE = {"note": "Diners mention a shaded patio and live music on weekends.", "checked": "2026-12-09",
+        "sources": ["https://reviews.example/alpha", "https://www.talk.example/t/alpha"]}
+
+
+class AtmosphereTest(unittest.TestCase):
+    setUp = PlaceTest.setUp
+    page = PlaceTest.page
+
+    def bad(self, **change):
+        return {**NOTE, **change}
+
+    def test_valid_note_is_copied_clean(self):
+        a = place.atmosphere(record("a", "Alpha", atmosphere={**NOTE, "author": "Someone", "note": "  Diners   mention a patio. "}))
+        self.assertEqual(a, {"note": "Diners mention a patio.", "checked": "2026-12-09", "sources": NOTE["sources"]})
+        self.assertEqual(place.atmosphere(record("a", "Alpha", atmosphere=self.bad(sources=NOTE["sources"][:1])))["sources"],
+                         NOTE["sources"][:1])
+
+    def test_malformed_notes_are_dropped(self):
+        cases = [
+            None, "a patio", [NOTE], {}, self.bad(note=None), self.bad(note=7), self.bad(note="Patio."),
+            self.bad(note="x" * 300), self.bad(note="Quiet room‮ with patio"), self.bad(note="Quiet​ room patio"),
+            self.bad(note="Quiet room\x00 patio"), self.bad(checked="2026-12"), self.bad(checked="2026-02-30"),
+            self.bad(checked=20261209), self.bad(checked=" 2026-12-09"), self.bad(sources=[]), self.bad(sources=None),
+            self.bad(sources="https://reviews.example/alpha"),
+            self.bad(sources=NOTE["sources"] + ["https://third.example/"]),
+            self.bad(sources=[NOTE["sources"][0], NOTE["sources"][0]]),
+            self.bad(sources=[NOTE["sources"][0], "javascript:alert(1)"]),
+            self.bad(sources=["http://reviews.example/alpha"]), self.bad(sources=["https://u:p@reviews.example/"]),
+            self.bad(sources=["https://reviews.example/a b"]), self.bad(sources=["//reviews.example/a"]),
+            self.bad(sources=["https://reviews.example/" + "a" * 600]), self.bad(sources=[{"url": NOTE["sources"][0]}]),
+            self.bad(checked="2026-12-09\n"), self.bad(checked="٢٠٢٦-12-09"),
+            self.bad(note="Quiet room\nwith patio"), self.bad(note="Quiet room with patio"),
+            self.bad(sources=["https://reviews.example/‮ab"]),
+            self.bad(sources=["https://reviews.example/a", "https://Reviews.example/a#top"]),
+            self.bad(sources=["https://reviews.example", "https://reviews.example/"]),
+            self.bad(sources=["https://reviews.example", "https://www.reviews.example/"]),
+            self.bad(sources=["https://reviews.example?a=1", "https://reviews.example/?a=1"]),
+            self.bad(sources=["https://www./reviews"]), self.bad(sources=["https://reviews..example/123"]),
+            self.bad(sources=["https://localhost/reviews"]), self.bad(sources=["https://reviews.localhost/1"]),
+            self.bad(sources=["https://reviews.local/1"]), self.bad(sources=["https://router.home.arpa/1"]),
+            self.bad(sources=["https://127.0.0.1/reviews"]), self.bad(sources=["https://[::1]/reviews"]),
+            self.bad(sources=["https://reviews.example./1"]), self.bad(sources=["https://-reviews.example/1"]),
+            self.bad(sources=["https://re_views.example/1"]), self.bad(sources=["https://reviews/1"]),
+            self.bad(sources=["https://%72eviews.example/1"]),
+        ]
+        for a in cases:
+            with self.subTest(a=a):
+                r = record("a", "Alpha", atmosphere=a)
+                self.assertIsNone(place.atmosphere(r))
+                html = self.page([r], "a")
+                self.assertNotIn("s-diners", html)
+                self.assertNotIn("From diners", html)
+
+    def test_public_hosts_are_kept(self):
+        for url in ("https://reviews.example", "https://talk.example/t/1", "https://www.reviews.example/a",
+                    "https://xn--caf-dma.example/a", "https://a-b.reviews.example:8443/a"):
+            with self.subTest(url=url):
+                self.assertEqual(place.atmosphere(record("a", "Alpha", atmosphere=self.bad(sources=[url])))["sources"], [url])
+
+    def test_block_renders_before_price_with_safe_links(self):
+        html = self.page([record("a", "Alpha", atmosphere=NOTE)], "a")
+        block = html.split('<section class="sec s-diners"', 1)[1].split("</section>", 1)[0]
+        self.assertLess(html.index("s-diners"), html.index("s-price"))
+        self.assertIn('<h2 class="label" id="h-diners">From diners</h2>', block)
+        self.assertIn('<p class="diners-note">Diners mention a shaded patio and live music on weekends.</p>', block)
+        self.assertIn("checked Dec 9, 2026. Your visit may differ.", block)
+        self.assertIn('<a href="https://reviews.example/alpha" rel="noopener noreferrer">Reports on reviews.example</a>', block)
+        self.assertIn('<a href="https://www.talk.example/t/alpha" rel="noopener noreferrer">Reports on talk.example</a>', block)
+
+    def test_same_host_links_get_distinct_names(self):
+        a = self.bad(sources=["https://reviews.example/1", "https://reviews.example/2"])
+        html = self.page([record("a", "Alpha", atmosphere=a)], "a")
+        self.assertIn(">Reports on reviews.example, page 1</a>", html)
+        self.assertIn(">Reports on reviews.example, page 2</a>", html)
+
+    def test_note_is_escaped(self):
+        evil = '<script>alert("x")</script> loud room'
+        html = self.page([record("a", "Alpha", atmosphere=self.bad(note=evil))], "a")
+        self.assertNotIn("<script", html)
+        self.assertIn("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; loud room", html)
+
+    def test_note_links_never_become_buttons_or_website(self):
+        menus = [{"source": "https://alpha.example/menu", "channel": "restaurant", "items": []}]
+        plain = record("a", "Alpha", menus=menus)
+        noted = record("a", "Alpha", menus=menus, atmosphere=self.bad(sources=["https://alpha.example/reviews"]))
+        actions = [self.page([r], "a").split('<div class="actions">', 1)[1].split("</div>", 1)[0] for r in (plain, noted)]
+        self.assertEqual(actions[0], actions[1])
+        self.assertNotIn(">Website</a>", actions[1])
+        self.assertNotIn("alpha.example/reviews", actions[1])
+
+    def test_only_this_location_shows_its_note(self):
+        recs = [record("a1", "Chain", brand="Chain", street="1 First St", atmosphere=NOTE),
+                record("a2", "Chain", brand="Chain", street="2 Second St")]
+        self.assertIn("From diners", self.page(recs, "a1"))
+        other = self.page(recs, "a2")
+        self.assertNotIn("From diners", other)
+        self.assertNotIn("reviews.example", other)
+        self.assertNotIn("patio", other)
+
+
 if __name__ == "__main__":
     unittest.main()
