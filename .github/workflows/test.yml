@@ -24,6 +24,14 @@ jobs:
       - name: Python tests
         run: python -B -m unittest discover -s tests -v
 
+      - name: Explore index matches data (offline, no key)
+        run: |
+          if [ -e site/menu.idx ]; then
+            python -IB research/build_index.py --root site --check
+          else
+            echo "site/menu.idx not present, skipping"
+          fi
+
       - name: JavaScript syntax
         run: |
           for f in site/*.js; do

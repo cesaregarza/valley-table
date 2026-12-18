@@ -3,6 +3,7 @@ python3 -m unittest discover -s tests
 They use a small fixture and fixed stand-ins for hours.week and catalog.band.
 """
 
+import hashlib
 import pathlib
 import sys
 import types
@@ -93,15 +94,30 @@ def summary(records, facets=None, listed=None):
 class Parsed(HTMLParser):
     def __init__(self, html):
         super().__init__()
-        self.tags, self.attrs, self.hrefs = [], [], []
+        self.tags, self.attrs, self.hrefs, self.ids, self.links = [], [], [], [], []
+        self.open = []  # tags currently open, for telling whether an element sits in a details box
+        self.in_details = []  # ids found inside a details box
         self.feed(html)
 
     def handle_starttag(self, tag, attrs):
         self.tags.append(tag)
+        a = dict(attrs)
         for k, v in attrs:
             self.attrs.append(k)
             if k == "href":
                 self.hrefs.append(v)
+        if "id" in a:
+            self.ids.append(a["id"])
+            if "details" in self.open:
+                self.in_details.append(a["id"])
+        if tag == "a":
+            self.links.append(a)
+        if tag not in ("meta", "link", "br", "img", "input"):
+            self.open.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag in self.open:
+            del self.open[len(self.open) - 1 - self.open[::-1].index(tag):]
 
 
 class PlaceTest(unittest.TestCase):
@@ -220,13 +236,104 @@ class PlaceTest(unittest.TestCase):
         self.assertIn("Restaurant menu · Checked Dec 18, 2026", html)
         self.assertIn('<span class="tag">Fried</span><span class="tag">Grilled</span>', html)
         self.assertNotIn("Bogus", html)
-        self.assertIn("<summary>Show 5 more items</summary>", html)
+        # A checked list never folds, so every row is in the page without a script.
+        self.assertNotIn("<details", html)
+        self.assertEqual(html.count('<tr id="dish-'), 15)
         self.assertIn("Dish 14", html)
         self.assertNotIn("insecure.example", html)
         # The sample already in a checked list is not repeated.
         self.assertEqual(html.count('<th scope="row">Dish 1 <'), 1)
         self.assertNotIn('<th scope="row">Dish 1</th>', html)
         self.assertIn("Old plate", html)
+
+    def test_item_anchor_format(self):
+        def expected(source, channel, dish):
+            return "dish-" + hashlib.sha256((source + "\n" + channel + "\n" + dish).encode("utf-8")).hexdigest()[:16]
+
+        src = "https://alpha.example/menu"
+        self.assertEqual(place.item_anchor(src, "restaurant", "  Café plate "), expected(src, "restaurant", "Café plate"))
+        self.assertEqual(place.item_anchor(src, None, "Taco"), expected(src, "", "Taco"))
+        self.assertNotEqual(place.item_anchor(src, "pickup", "Taco"), place.item_anchor(src, "delivery", "Taco"))
+        self.assertRegex(place.item_anchor(src, None, "Taco"), r"^dish-[0-9a-f]{16}$")
+
+    def test_deep_anchors_on_every_checked_row(self):
+        src_a, src_b = "https://alpha.example/menu", "https://order.example/alpha?x=1&y=2"
+        items = [{"dish": "Dish %d" % i, "price": 5 + i} for i in range(20)]
+        recs = [record("a", "Alpha", menus=[
+            {"source": src_a, "channel": "restaurant", "checked": "2026-12-18", "items": items},
+            {"source": src_b, "channel": "delivery", "checked": "2026-12-10",
+             "items": [{"dish": "Dish 3", "price": 9}, {"dish": "Dish 3", "price": 9}, {"dish": "Flan"}]},
+            {"source": src_a, "channel": "listing", "items": [{"dish": "Dish 3", "price": 8}]},
+        ], menu=[{"dish": "Old plate %d" % i, "price": 4} for i in range(14)])]
+        html = self.page(recs, "a")
+        parsed = Parsed(html)
+        anchors = [i for i in parsed.ids if i.startswith("dish-")]
+        # Unique ids, one per distinct source, channel and dish, and none folded away.
+        self.assertEqual(len(anchors), len(set(anchors)))
+        self.assertEqual(len(anchors), 20 + 2 + 1)
+        self.assertFalse([i for i in parsed.in_details if i.startswith("dish-")])
+        for i in range(20):
+            self.assertIn('<tr id="%s">' % place.item_anchor(src_a, "restaurant", "Dish %d" % i), html)
+        self.assertIn('<tr id="%s">' % place.item_anchor(src_b, "delivery", "Dish 3"), html)
+        self.assertIn('<tr id="%s">' % place.item_anchor(src_a, "listing", "Dish 3"), html)
+        # The repeated row stays visible without a second copy of the id.
+        self.assertEqual(html.count("<th scope=\"row\">Dish 3<span"), 4)
+        self.assertIn('id="h-menus"', html)
+        self.assertIn('<a class="jump" href="#h-menus">See 24 checked menu items</a>', html)
+        self.assertLess(html.index('class="jump"'), html.index('id="h-price"'))
+        # Each landed row names its source, channel and date.
+        self.assertIn('<span class="row-meta" aria-hidden="true">order.example · Delivery app · Checked Dec 10, 2026</span>',
+                      html)
+        self.assertIn('<span class="row-meta" aria-hidden="true">alpha.example · Public listing</span>', html)
+        self.assertIn("<td>$9.00</td>", html)
+        self.assertIn('<td><span class="none">not listed</span></td>', html)
+
+    def test_checked_rows_link_to_their_source(self):
+        src = "https://order.example/alpha?x=1&y=2"
+        recs = [record("a", "Alpha", menus=[
+            {"source": src, "channel": "pickup", "checked": "2026-12-18", "items": [{"dish": "Taco <b>", "price": 3}]},
+            {"source": "javascript:alert(1)", "channel": "pickup", "items": [{"dish": "Bad", "price": 1}]},
+        ])]
+        html = self.page(recs, "a")
+        parsed = Parsed(html)
+        rows = [a for a in parsed.links if a.get("href") == src and "class" not in a]
+        # One link from the group heading and one from the row.
+        self.assertEqual(len(rows), 2)
+        for a in rows:
+            self.assertEqual(a.get("rel"), "noopener noreferrer")
+        self.assertIn('<td class="src"><a href="https://order.example/alpha?x=1&amp;y=2" rel="noopener noreferrer">Source'
+                      '<span class="vh"> for Taco &lt;b&gt;: order.example · Pickup menu · Checked Dec 18, 2026</span></a></td>',
+                      html)
+        self.assertNotIn("javascript", html)
+        self.assertNotIn(">Bad<", html)
+        self.assertEqual(sum(1 for i in parsed.ids if i.startswith("dish-")), 1)
+        for a in parsed.links:
+            if a.get("href", "").startswith("https://"):
+                self.assertEqual(a.get("rel"), "noopener noreferrer", a)
+
+    def test_samples_stay_separate_and_unanchored(self):
+        recs = [record("a", "Alpha", menu=[{"dish": "Old plate %d" % i, "price": 4} for i in range(14)])]
+        html = self.page(recs, "a")
+        parsed = Parsed(html)
+        self.assertFalse([i for i in parsed.ids if i.startswith("dish-")])
+        self.assertNotIn('class="jump"', html)
+        self.assertNotIn('id="h-menus"', html)
+        self.assertNotIn('class="src"', html)
+        self.assertNotIn("row-meta", html)
+        # Samples keep their own heading, note and fold.
+        self.assertIn("<span>Sample menu item</span>", html)
+        self.assertIn("Single items before tax. Prices change.", html)
+        self.assertIn("<summary>Show 4 more items</summary>", html)
+
+        recs = [record("a", "Alpha", menus=[{"source": "https://alpha.example/menu", "channel": "restaurant",
+                                             "items": [{"dish": "New plate", "price": 7}]}],
+                       menu=[{"dish": "Old plate", "price": 4}])]
+        html = self.page(recs, "a")
+        samples = html.split('id="h-price"', 1)[1].split('id="h-menus"', 1)[0]
+        self.assertIn("Old plate", samples)
+        self.assertNotIn("dish-", samples)
+        self.assertNotIn("New plate", samples)
+        self.assertIn("from earlier checks with no source date", samples)
 
     def test_website_only_for_own_site(self):
         own = record("a", "Alpha", menus=[{"source": "https://alpha.example/menu", "channel": "restaurant", "items": []}],

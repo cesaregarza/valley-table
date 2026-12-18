@@ -1,10 +1,17 @@
-# Valley Table menu import
+# Valley Table offline tools
+
+Two offline tools that use only the Python standard library. The server serves
+only allowlisted files from `site/`, so this folder never ships with the site.
+
+- `import_menus.py` merges reviewed menu posts into the snapshot. It never
+  touches the network or credentials.
+- `build_index.py` builds and checks the Explore index. See
+  [Explore index](#explore-index).
+
+## Menu import
 
 `import_menus.py` merges operator-reviewed Baton menu posts into a copy of the
-public Valley Table snapshot. It is an offline tool that uses only the Python
-standard library. It never touches the network or credentials. The server
-serves only allowlisted files from `site/`, so this folder never ships with the
-site.
+public Valley Table snapshot.
 
 ```sh
 python3 -IB research/import_menus.py --db PRIVATE.db \
@@ -12,7 +19,7 @@ python3 -IB research/import_menus.py --db PRIVATE.db \
     --base snapshot.json --out new.json
 ```
 
-## Workflow
+### Workflow
 
 1. Take a private copy of the board database. The importer opens it read only
    with `mode=ro`, `PRAGMA query_only=ON` and one explicit read transaction.
@@ -30,7 +37,7 @@ python3 -IB research/import_menus.py --db PRIVATE.db \
 
 Keep the database and selection file out of the repository.
 
-## Checks
+### Checks
 
 Every selected post must exist in the named thread and match its digest. A
 missing post and a post in another thread get the same refusal. Its text must
@@ -52,7 +59,7 @@ location menu pages.
 Refusals name the selection number and the reason. They never repeat post
 text, ids or thread names.
 
-## Merge rules
+### Merge rules
 
 - Posts are grouped by restaurant, source and channel. Within a group the
   latest UTC post day wins and older posts are reported as superseded.
@@ -66,7 +73,7 @@ text, ids or thread names.
   service date, activity or headline price changes.
 - Rerunning the same selection on its own output gives identical bytes.
 
-## Public projection
+### Public projection
 
 Each `menus` entry holds only `source`, `channel`, `checked` and `items`, and
 each item holds only `dish`, `price` and `methods`. `methods` is always a list
@@ -76,3 +83,69 @@ base must already use this form. No post text, message id, thread name, author
 or post time reaches the snapshot. Output uses the existing compact layout with
 one restaurant per line, `]}` closing the last line and one trailing newline.
 It must stay under 620000 bytes so the snapshot stays small when deployed.
+
+After a snapshot changes, rebuild the Explore index, or leave it out of the
+release. The server refuses an index that does not match the snapshot.
+
+## Explore index
+
+`build_index.py` writes `site/menu.idx`, the index live Explore phrases are
+ranked against. Its inputs are exactly the ordered texts that
+`discovery.corpus()` derives from `site/data.json`: one text per checked menu
+item, its dish name followed by any stated methods, such as
+`Smoked Wings Full (smoked, fried)`. Older sample prices are not included.
+
+```sh
+# Check: offline, no key, no network
+python3 -IB research/build_index.py --root site --check
+
+# Build: calls the OpenAI embeddings API, with
+# VALLEY_TABLE_OPENAI_API_KEY already set in the environment
+python3 -IB research/build_index.py --root site
+```
+
+`--root` names the folder holding `data.json` and the index. The tool always
+imports its code from the `site/` folder of this repository, never from
+`--root`.
+
+### Check
+
+`--check` reads the snapshot and the index and confirms that the index
+belongs to exactly the current texts. It needs no key and opens no connection.
+It exits 0 with the number of texts it matched, or 1 with a short reason, for
+example a missing index, a checksum mismatch, or an index for another snapshot,
+model or dimension count. CI runs it whenever `site/menu.idx` is present.
+
+### Build
+
+Building is the only step that sends menu text offsite. It embeds each
+distinct text once, in batches of 128, with `text-embedding-3-small` at 256
+dimensions, and stops on the first failed or rate-limited batch. The key comes
+from the `VALLEY_TABLE_OPENAI_API_KEY` environment variable and is used only
+for this run. Load it from a secret store rather than typing it on the command
+line. Messages never repeat the key or provider text. The new index is
+written beside the old one, read back, then swapped in, so a failed build
+leaves any existing index untouched.
+
+Only public dish names and methods from the snapshot are sent. No visitor
+phrase is involved. Review the index change in the same pull request as the
+snapshot it matches, and run `--check` before merging.
+
+### Index format
+
+The file holds a header with a format marker, the model name, the dimensions,
+the text count, the distinct text count and a SHA-256 digest binding the model,
+the dimensions and the exact ordered texts. One 256-byte signed 8-bit vector
+follows for each distinct text, in first-seen order, then a SHA-256 checksum
+of everything before it. Vectors are scaled to unit length, then stretched to
+the full 8-bit range, since cosine similarity ignores length.
+
+### Releases without an index
+
+`site/menu.idx` is optional. A release may leave it out on purpose, for example
+when it should make no provider calls. The server then turns live phrases off,
+matches Explore phrases locally by words in the menus, and keeps mood buttons,
+direct matches and every other page working. The
+runtime key is separate from the build key: the server reads its own dedicated
+key from the file named by `VALLEY_TABLE_OPENAI_KEY_FILE`, as described in the
+main README.
