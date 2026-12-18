@@ -1,0 +1,936 @@
+#!/usr/bin/env python3
+"""Valley Table web service.
+
+Serves the guide, its data file and a stateless, read-only MCP endpoint
+(streamable HTTP transport, JSON replies only). Standard library only.
+
+Every served file comes from a fixed allowlist and is read once at startup.
+After that the process touches neither the filesystem nor the network.
+"""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import json
+import math
+import os
+import re
+import sys
+import threading
+import unicodedata
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, unquote, urlsplit
+
+SUPPORTED_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
+LATEST_VERSION = SUPPORTED_VERSIONS[0]
+SERVER_VERSION = "1.0.0"
+
+MAX_BODY = 64 * 1024
+MAX_CONNECTIONS = 32
+SOCKET_TIMEOUT = 15
+MAX_LIMIT = 15
+DEFAULT_LIMIT = 10
+MAX_OFFSET = 100_000
+MAX_TOKENS = 12
+MAX_MATCHES = 3
+MAX_QUERY = 200
+
+# Optional "menus" groups on a record. Anything outside these values reads as unknown.
+METHODS = ("fried", "grilled", "smoked", "baked", "roasted", "steamed", "boiled", "raw")
+CHANNELS = ("restaurant", "pickup", "delivery", "listing")
+DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+# ---- dish search vocabulary ---------------------------------------------------
+# A query word or phrase from METHOD_WORDS asks for menu items whose source states
+# that cooking method. Food words in CONCEPTS match whole words with their synonyms.
+# Both must land on the main food of the same dish. Every entry is folded (lowercase, no accents).
+METHOD_WORDS = {
+    "fried": ("fried", "deep fried", "pan fried", "frito", "frita", "fritos", "fritas"),
+    "grilled": ("grilled", "a la parrilla", "a la brasa", "a las brasas", "al carbon"),
+    "smoked": ("smoked", "ahumado", "ahumada", "ahumados", "ahumadas"),
+    "baked": ("baked", "al horno", "horneado", "horneada", "horneados", "horneadas"),
+    "roasted": ("roasted", "rostizado", "rostizada", "rostizados", "rostizadas"),
+    "steamed": ("steamed", "al vapor"),
+    "boiled": ("boiled", "hervido", "hervida", "hervidos", "hervidas"),
+    "raw": ("raw", "crudo", "cruda", "crudos", "crudas"),
+}
+METHOD_PHRASES = tuple(
+    sorted(
+        ((tuple(p.split()), m) for m, phrases in METHOD_WORDS.items() for p in phrases),
+        key=lambda pm: -len(pm[0]),
+    )
+)
+CONCEPTS = {
+    "wing": ("wing", "wings", "wingz", "alita", "alitas"),
+    "chicken": ("chicken", "chickens", "pollo", "pollos"),
+    "shrimp": ("shrimp", "shrimps", "camaron", "camarones"),
+    "beef": ("beef", "res"),
+    "burger": ("burger", "burgers", "hamburger", "hamburgers", "hamburguesa", "hamburguesas"),
+    "cheeseburger": ("cheeseburger", "cheeseburgers"),
+    "fish": ("fish", "pescado", "pescados"),
+    "taco": ("taco", "tacos"),
+    "pork": ("pork", "cerdo", "puerco"),
+    "rice": ("rice", "arroz"),
+    "potato": ("potato", "potatoes", "papa", "papas"),
+    "fries": ("fries",),
+    # Whole words only, so "fried cheese" never finds a cheesecake.
+    "cheese": ("cheese", "cheeses", "queso", "quesos"),
+}
+SYNONYMS = {w: c for c, words in CONCEPTS.items() for w in words}
+# A broad word also finds its narrower kinds ("burger" finds a cheeseburger), never the reverse.
+NARROWER = {"burger": ("cheeseburger",), "potato": ("fries",)}
+# A wings dish counts as chicken unless it says it is made from something else.
+IMPLIED_BY = {"chicken": ("wing",)}
+MEATLESS = frozenset("cauliflower coliflor vegan veggie vegetarian tofu seitan plant".split())
+# A food word right before one of these names a flavor ("wing sauce", "chicken broth").
+MODIFIERS = frozenset(
+    "sauce sauces salsa seasoning rub dip glaze dressing flavor flavored style broth caldo stock gravy".split()
+)
+# Foods that stay the food before such a word ("queso dip", "cheese sauce").
+NO_FLAVOR = frozenset({"cheese"})
+STOPWORDS = frozenset("a an the of with and or w in on for de del la las el los con y en al o".split())
+# A parenthesis that starts with a count, such as "(6 wings)" or "(1/2 lb)", is part of the dish.
+COUNT_PAREN = re.compile(r"[(\[]\s*(\d[^)\]]*)[)\]]")
+# The head of a dish is its main food, the text before the first side, add-on or
+# second dish. A slash splits two dishes ("Fish / Wings Combo") but not a fraction ("1/2").
+HEAD_SPLIT = re.compile(
+    r"[,;:(\[|&+]|\bw/|(?<!\d)/|/(?!\d)|\s-\s"
+    r"|\b(?:with|and|or|plus|over|on|atop|served|side|sides|includes|y|con|o|sobre)\b"
+)
+# Two method words joined by "and", "&", "/" and the like ("Smoked & Fried Wings")
+# describe one dish, so they join before the head is cut. Only a method word right
+# beside another counts, so "Fried Chicken and Grilled Wings" still splits.
+METHOD_TOKENS = frozenset(p for ps in METHOD_WORDS.values() for p in ps if " " not in p)
+_METHOD_ALT = "|".join(sorted(METHOD_TOKENS, key=len, reverse=True))
+METHOD_PAIR = re.compile(
+    r"\b(%s)\s*(?:&|\+|/|\b(?:and|or|y|o)\b)\s*(?=(?:(?:deep|pan)[\s-]+)?(?:%s)\b)" % (_METHOD_ALT, _METHOD_ALT)
+)
+# A dish name ending in one parenthesis of only food and method words, such as
+# "Teba Yaki (chicken wings)", gives its main food in other words.
+ALT_NAME = re.compile(r"^([^()\[\]]*)\(([^()\[\]]*)\)\s*$")
+# Words that mark a combo or plate, whose parenthesis may list its parts.
+COMBO_WORDS = frozenset("combo combos meal meals plate plates platter platters".split())
+SEGMENT_SPLIT = re.compile(r"[,.;:!?()\[\]/|&+]|\b(?:and|with|or|plus|y|con|o)\b")
+
+# URL path -> (file in the site directory, content type). Nothing else is read.
+ASSETS = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+    "/api/restaurants": ("data.json", "application/json; charset=utf-8"),
+}
+
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; "
+        "img-src 'self' data:; connect-src 'self'; base-uri 'none'; "
+        "form-action 'none'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "X-Frame-Options": "DENY",
+    "Strict-Transport-Security": "max-age=31536000",
+}
+
+ACTIVITY_RANK = {"recent": 0, "indirect": 1, "unknown": 2}
+
+NOTES = (
+    "Baton coordinates research agents that check restaurant sites, menus and dated "
+    "reports online. The price field estimates one meal per person before tax, tips "
+    "and fees. Sample prices in menu (dishes in search results) are single items kept "
+    "separate from that estimate. The priceBasis field names where the estimate comes "
+    "from. A basis of delivery means delivery app prices, which often run higher. A "
+    "basis of local means typical prices at comparable places nearby. An activity of "
+    "recent means dated evidence of service, including drinks, takeaway or delivery, "
+    "in the 90 days before checked. An activity of indirect means menus, listings or "
+    "dated reports that suggest operation without showing service in that window. An "
+    "activity of unknown means no recent evidence either way. The serviceDate field is "
+    "the date on the report or page, which can be its publication date, and is null "
+    "when no exact day is known, for example month-only evidence. Hours come from "
+    "sources and may be out of date. The guide makes no claim about in-person visits, "
+    "being open now or a particular kitchen service. The menus field holds checked "
+    "menu items grouped by source, each group with its source link, the day it was "
+    "checked and a channel of restaurant, pickup, delivery or listing. A group shows "
+    "what that source listed and may be partial. Item prices there are single items "
+    "and are null when the source gives none. An item methods list holds every "
+    "cooking method its source states, for example smoked and fried, and is empty "
+    "when unknown. A dish name alone never sets a method. A query with method words "
+    "such as fried, grilled, fritas or a la parrilla matches only items whose stated "
+    "methods include all of them, and its food words must name the main food of that "
+    "dish, not a side. Without a method, food words must still share one dish or one "
+    "phrase of the description. The matches field shows up to three matching items "
+    "with price, methods, channel, source and checked date, and matchCount gives how "
+    "many items matched. A match with kind sample comes from the older sample prices "
+    "in menu and has no methods."
+)
+
+TOOLS = [
+    {
+        "name": "search_restaurants",
+        "title": "Search restaurants",
+        "description": (
+            "Search the Valley Table guide to restaurants in McAllen and the Texas "
+            "Rio Grande Valley. Words match names, dishes, cuisines, streets, cities "
+            "and descriptions, in English or Spanish. Food words must share one dish or "
+            "one phrase. A cooking method such as fried, grilled, alitas fritas or a la "
+            "parrilla matches menu items whose source states that method for the main "
+            "food of the dish. Each result lists up to three matching menu items with "
+            "item price, methods, channel, source and date. Results are "
+            "ordered with recent dated evidence of service and sample menu prices first, "
+            "and each result links to its sources."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "maxLength": MAX_QUERY,
+                    "description": (
+                        "Words to match, for example 'fried wings', 'alitas a la parrilla', "
+                        "'tacos de trompo' or 'pho'."
+                    ),
+                },
+                "city": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "description": "Exact city name, for example McAllen, Edinburg, Mission or Pharr.",
+                },
+                "max_price": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Highest per-person meal estimate in US dollars. Places without an estimate are excluded.",
+                },
+                "recent_only": {
+                    "type": "boolean",
+                    "description": "Only places with dated evidence of service in the 90 days before their check.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_LIMIT,
+                    "default": DEFAULT_LIMIT,
+                },
+                "offset": {"type": "integer", "minimum": 0, "default": 0},
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {
+            "title": "Search restaurants",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "get_restaurant",
+        "title": "Get restaurant",
+        "description": (
+            "Get one Valley Table entry by id, with address, hours as listed, meal "
+            "estimate and basis, sample menu prices, checked menu items grouped by source "
+            "with channel, date, item price and stated cooking methods, evidence date and "
+            "source links."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "maxLength": 200, "description": "Restaurant id from search_restaurants."}
+            },
+            "required": ["id"],
+            "additionalProperties": False,
+        },
+        "annotations": {
+            "title": "Get restaurant",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+]
+
+INSTRUCTIONS = (
+    "Read-only guide to restaurants in McAllen and the Rio Grande Valley of Texas, "
+    "powered by Baton. Use search_restaurants to find places and get_restaurant for "
+    "full details. Cite the source links. " + NOTES
+)
+
+
+def fold(value: object) -> str:
+    """Lowercase and strip accents so 'Jalapeño' matches 'jalapeno'."""
+    text = unicodedata.normalize("NFKD", str(value or "").lower())
+    return "".join(c for c in text if not unicodedata.combining(c))
+
+
+def https_url(value: object) -> bool:
+    if not isinstance(value, str) or len(value) > 2048:
+        return False
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return False
+    return parts.scheme == "https" and bool(parts.netloc)
+
+
+def words(text: str) -> list[str]:
+    return re.findall(r"\w+", text)
+
+
+def item_price(value: object) -> float | int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value if math.isfinite(value) and value >= 0 else None
+
+
+def clean_menus(r: dict) -> list[dict]:
+    """The record's menus groups with every field checked. Groups without an https source are dropped."""
+    groups = r.get("menus")
+    out = []
+    for g in groups if isinstance(groups, list) else []:
+        if not isinstance(g, dict) or not https_url(g.get("source")):
+            continue
+        items = []
+        for it in g.get("items") if isinstance(g.get("items"), list) else []:
+            dish = it.get("dish") if isinstance(it, dict) else None
+            if not isinstance(dish, str) or not dish.strip():
+                continue
+            raw = it.get("methods")
+            methods = []
+            for m in raw if isinstance(raw, list) else []:
+                if isinstance(m, str) and m in METHODS and m not in methods:
+                    methods.append(m)
+            items.append({"dish": dish.strip(), "price": item_price(it.get("price")), "methods": methods})
+        checked = g.get("checked")
+        channel = g.get("channel")
+        out.append({
+            "source": g["source"],
+            "checked": checked if isinstance(checked, str) and DAY.match(checked) else None,
+            "channel": channel if channel in CHANNELS else None,
+            "items": items,
+        })
+    return out
+
+
+def concept_at(concept: str, toks: list[str]) -> bool:
+    """True when the words name this food, skipping flavor uses such as 'wing sauce'."""
+    syn = CONCEPTS[concept]
+    for i, t in enumerate(toks):
+        if t in syn and (i + 1 == len(toks) or toks[i + 1] not in MODIFIERS or concept in NO_FLAVOR):
+            return True
+    if any(concept_at(c, toks) for c in NARROWER.get(concept, ())):
+        return True
+    return any(
+        concept_at(src, toks) and not MEATLESS.intersection(toks) for src in IMPLIED_BY.get(concept, ())
+    )
+
+
+def dish_head(text: str) -> list[str]:
+    """Words of a folded dish name's main food, before any side, add-on or second dish."""
+    text = METHOD_PAIR.sub(r"\1 ", COUNT_PAREN.sub(r" \1 ", text))
+    alt = ALT_NAME.match(text)
+    if alt:
+        # A name with no known food word, followed by a plain parenthesis with no side,
+        # add-on or combo word, gives its main food there: "Teba Yaki (chicken wings)".
+        name, other = words(alt.group(1)), words(alt.group(2))
+        if (name and any(w in SYNONYMS for w in other) and not HEAD_SPLIT.search(alt.group(1))
+                and not HEAD_SPLIT.search(alt.group(2)) and not any(w in SYNONYMS for w in name)
+                and not COMBO_WORDS.intersection(name)
+                and all(w in SYNONYMS or w in METHOD_TOKENS or w in STOPWORDS for w in other)):
+            return name + other
+    return words(HEAD_SPLIT.split(text, 1)[0])
+
+
+def has_word(toks: list[str], word: str) -> bool:
+    return any(t.startswith(word) for t in toks)
+
+
+def has_run(hay: list[str], needle: list[str]) -> bool:
+    n = len(needle)
+    return n > 0 and any(hay[i : i + n] == needle for i in range(len(hay) - n + 1))
+
+
+class Query:
+    """A search string split into stated cooking methods, food concepts and other words."""
+
+    def __init__(self, text: str):
+        toks = words(fold(text))[:MAX_TOKENS]
+        self.tokens = toks
+        self.methods: set[str] = set()
+        self.concepts: list[str] = []
+        self.words: list[str] = []
+        i = 0
+        while i < len(toks):
+            for phrase, method in METHOD_PHRASES:
+                if tuple(toks[i : i + len(phrase)]) == phrase:
+                    self.methods.add(method)
+                    i += len(phrase)
+                    break
+            else:
+                t = toks[i]
+                i += 1
+                concept = SYNONYMS.get(t)
+                if concept:
+                    if concept not in self.concepts:
+                        self.concepts.append(concept)
+                elif t not in STOPWORDS and t not in self.words:
+                    self.words.append(t)
+        self.empty = not (self.methods or self.concepts or self.words)
+
+    def covers(self, toks: list[str], dish_words: list[str]) -> bool:
+        """Every food concept and dish word sits in these words."""
+        return all(concept_at(c, toks) for c in self.concepts) and all(has_word(toks, w) for w in dish_words)
+
+    def dish_hit(self, item: dict, dish_words: list[str]) -> bool:
+        if self.methods:
+            # Every requested method is stated for the item, and the food is its main food,
+            # or the query is the item's entire title, word for word and in order.
+            return self.methods <= set(item["methods"]) and (
+                self.covers(item["head"], dish_words) or self.tokens == item["toks"])
+        return self.covers(item["toks"], dish_words)
+
+
+class ToolError(Exception):
+    """Invalid tool input, reported to the client as isError."""
+
+
+class Asset:
+    def __init__(self, body: bytes, content_type: str):
+        self.body = body
+        self.gzipped = gzip.compress(body, mtime=0)
+        self.content_type = content_type
+        self.etag = '"%s"' % hashlib.sha256(body).hexdigest()[:32]
+
+
+class Guide:
+    """Loaded data plus the read-only search used by MCP."""
+
+    def __init__(self, data: dict, public_url: str):
+        restaurants = data.get("restaurants") if isinstance(data, dict) else None
+        if not isinstance(restaurants, list):
+            raise ValueError("data.json needs a restaurants list")
+        self.public_url = public_url.rstrip("/")
+        self.by_id: dict[str, dict] = {}
+        for r in restaurants:
+            rid = r.get("id") if isinstance(r, dict) else None
+            if not isinstance(rid, str) or not rid or rid in self.by_id:
+                raise ValueError("every restaurant needs a unique non-empty string id")
+            self.by_id[rid] = r
+
+        ordered = sorted(restaurants, key=lambda r: fold(r.get("name")))
+        ordered.sort(key=lambda r: str(r.get("serviceDate") or ""), reverse=True)
+        ordered.sort(
+            key=lambda r: (
+                ACTIVITY_RANK.get(r.get("activity"), 3),
+                0 if r.get("menu") else 1,
+                0 if fold(r.get("city")) == "mcallen" else 1,
+            )
+        )
+        self.ordered = ordered
+        self.index = {r["id"]: self._index(r) for r in ordered}
+        self.cities = sorted({str(r.get("city") or "") for r in ordered} - {""})
+
+    @staticmethod
+    def _index(r: dict) -> dict:
+        """Precomputed search fields for one record."""
+        menus = clean_menus(r)
+        items = []
+        seen = set()
+        for g in menus:
+            for it in g["items"]:
+                text = fold(it["dish"])
+                seen.add(" ".join(words(text)))
+                items.append({**it, "channel": g["channel"], "source": g["source"],
+                              "checked": g["checked"], "kind": "menu", "text": text})
+        for m in r.get("menu") or []:
+            dish = m.get("dish") if isinstance(m, dict) else None
+            if not isinstance(dish, str) or not dish.strip():
+                continue
+            text = fold(dish)
+            if " ".join(words(text)) in seen:
+                continue  # the same dish is already in a checked menu group
+            items.append({"dish": dish.strip(), "price": item_price(m.get("price")), "methods": [],
+                          "channel": None, "source": None, "checked": None, "kind": "sample", "text": text})
+        for it in items:
+            it["toks"] = words(it["text"])
+            it["head"] = dish_head(it.pop("text"))
+
+        name = fold(r.get("name")).strip()
+        segments = []
+        for key in ("cuisine", "description", "food"):
+            text = fold(r.get(key))
+            if len(name) >= 3:
+                text = text.replace(name, " | ")  # a place name never counts as a dish
+            segments += [words(s) for s in SEGMENT_SPLIT.split(text)]
+        place = [fold(r.get(k)) for k in ("name", "street", "city")]
+        return {
+            "items": items,
+            "menu_items": sum(len(g["items"]) for g in menus),
+            "name": words(name),
+            "place": "\n".join(place),
+            "loc": set(words(place[1] + " " + place[2])),
+            "segments": [s for s in segments if s],
+        }
+
+    def match(self, rid: str, q: Query) -> tuple[bool, list[dict]]:
+        """Whether a record matches, with the menu items that show why."""
+        ix = self.index[rid]
+        if q.empty:
+            return True, []
+        if q.methods:
+            # Only words naming the street or city may sit outside the dish. A name
+            # never stands in for a stated method, but the exact full name, with at
+            # least one word that is neither food nor method, still finds the place.
+            dish = [w for w in q.words if w not in ix["loc"]]
+            hits = [it for it in ix["items"] if q.dish_hit(it, dish)]
+            full_name = bool(q.words) and q.tokens == ix["name"]
+            return bool(hits) or full_name, hits
+        # The whole query as a run of words in the name finds a place by name, unless
+        # the query is only dish words, so 'wings' alone never matches a wing bar's name.
+        by_name = bool(q.words) and has_run(ix["name"], q.tokens)
+        # Words found in the name, street or city narrow the place. Every other word
+        # and every food word must share one dish or one phrase of the description.
+        dish = [w for w in q.words if w not in ix["place"]]
+        if not (q.concepts or dish):
+            return True, []
+        hits = [it for it in ix["items"] if q.dish_hit(it, dish)]
+        ok = bool(hits) or any(q.covers(seg, dish) for seg in ix["segments"])
+        return ok or by_name, hits
+
+    def find(self, query: str, keep=None) -> list[tuple[dict, list[dict]]]:
+        q = Query(query)
+        out = []
+        for r in self.ordered:
+            if keep is not None and not keep(r):
+                continue
+            ok, hits = self.match(r["id"], q)
+            if ok:
+                out.append((r, hits))
+        return out
+
+    @staticmethod
+    def public_match(it: dict) -> dict:
+        return {k: it[k] for k in ("dish", "price", "methods", "channel", "source", "checked", "kind")}
+
+    def query_matches(self, query: str) -> dict:
+        """Ids matching a query, in guide order, with a few matching items each. Used by the page."""
+        found = self.find(query)
+        return {
+            "query": query,
+            "total": len(found),
+            "ids": [r["id"] for r, _ in found],
+            "matches": {
+                r["id"]: {"count": len(hits), "items": [self.public_match(h) for h in hits[:MAX_MATCHES]]}
+                for r, hits in found
+                if hits
+            },
+        }
+
+    def page_url(self, rid: str) -> str:
+        return "%s/place/%s" % (self.public_url, quote(rid, safe=""))
+
+    @staticmethod
+    def sources(r: dict, limit: int | None = None) -> list[dict]:
+        out = [
+            {"label": str(s.get("label") or ""), "url": s["url"]}
+            for s in r.get("sources") or []
+            if isinstance(s, dict) and https_url(s.get("url"))
+        ]
+        return out[:limit] if limit else out
+
+    def summary(self, r: dict, hits: list[dict] = ()) -> dict:
+        menu = [m for m in r.get("menu") or [] if isinstance(m, dict)]
+        food = str(r.get("food") or "")
+        return {
+            "id": r["id"],
+            "name": r.get("name"),
+            "street": r.get("street"),
+            "city": r.get("city"),
+            "cuisine": r.get("cuisine"),
+            "price": r.get("price"),
+            "priceBasis": r.get("priceBasis"),
+            "activity": r.get("activity"),
+            "serviceDate": r.get("serviceDate"),
+            "checked": r.get("checked"),
+            "food": food if len(food) <= 240 else food[:237].rstrip() + "...",
+            "dishes": [{"dish": m.get("dish"), "price": m.get("price")} for m in menu[:3]],
+            "menuItems": self.index[r["id"]]["menu_items"],
+            "matches": [self.public_match(h) for h in hits[:MAX_MATCHES]],
+            "matchCount": len(hits),
+            "page": self.page_url(r["id"]),
+            "sources": self.sources(r, 3),
+        }
+
+    def search(self, args: dict) -> dict:
+        query = _str_arg(args, "query", MAX_QUERY)
+        city = _str_arg(args, "city", 80)
+        recent_only = args.get("recent_only", False)
+        if not isinstance(recent_only, bool):
+            raise ToolError("recent_only must be true or false")
+        max_price = args.get("max_price")
+        if max_price is not None and (
+            isinstance(max_price, bool)
+            or not isinstance(max_price, (int, float))
+            or not math.isfinite(max_price)
+            or max_price < 0
+        ):
+            raise ToolError("max_price must be a non-negative number")
+        limit = min(_int_arg(args, "limit", DEFAULT_LIMIT, 1), MAX_LIMIT)
+        offset = _int_arg(args, "offset", 0, 0)
+        if offset > MAX_OFFSET:
+            raise ToolError("offset is too large")
+
+        city_key = fold(city)
+
+        def keep(r: dict) -> bool:
+            if city_key and fold(r.get("city")) != city_key:
+                return False
+            if recent_only and r.get("activity") != "recent":
+                return False
+            if max_price is not None:
+                price = r.get("price")
+                if isinstance(price, bool) or not isinstance(price, (int, float)) or price > max_price:
+                    return False
+            return True
+
+        matches = self.find(query, keep)
+        page = matches[offset : offset + limit]
+        result = {
+            "total": len(matches),
+            "offset": offset,
+            "limit": limit,
+            "next_offset": offset + limit if offset + limit < len(matches) else None,
+            "results": [self.summary(r, hits) for r, hits in page],
+            "notes": NOTES,
+        }
+        if city_key and city_key not in {fold(c) for c in self.cities}:
+            result["known_cities"] = self.cities
+        return result
+
+    def get(self, args: dict) -> dict:
+        rid = args.get("id")
+        if not isinstance(rid, str) or not rid or len(rid) > 200:
+            raise ToolError("id must be a non-empty string")
+        r = self.by_id.get(rid)
+        if r is None:
+            raise ToolError("No restaurant has id %r. Use search_restaurants to find ids." % rid)
+        record = dict(r)
+        record["sources"] = self.sources(r)
+        if "menus" in r:
+            record["menus"] = clean_menus(r)
+        return {"restaurant": record, "page": self.page_url(rid), "notes": NOTES}
+
+
+def _str_arg(args: dict, key: str, max_len: int) -> str:
+    value = args.get(key)
+    if value is None:
+        return ""
+    if not isinstance(value, str) or len(value) > max_len:
+        raise ToolError("%s must be a string of at most %d characters" % (key, max_len))
+    return value.strip()
+
+
+def _int_arg(args: dict, key: str, default: int, minimum: int) -> int:
+    value = args.get(key, default)
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise ToolError("%s must be an integer of at least %d" % (key, minimum))
+    return value
+
+
+def rpc_error(rid, code: int, message: str) -> dict:
+    return {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}}
+
+
+def tool_result(payload: dict, is_error: bool = False) -> dict:
+    text = payload["error"] if is_error else json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    result = {"content": [{"type": "text", "text": text}], "isError": is_error}
+    if not is_error:
+        result["structuredContent"] = payload
+    return result
+
+
+def check_arg_names(tool: str, args: dict, allowed: tuple) -> None:
+    """Reject keys the schema does not list, so a typo such as maxPrice is never silently ignored."""
+    unknown = [k for k in args if k not in allowed]
+    if not unknown:
+        return
+    key = str(unknown[0])
+    shown = key if len(key) <= 40 else key[:40] + "..."
+    def squash(s: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", s.lower())
+
+    hint = next((" Did you mean %s?" % a for a in allowed if squash(a) == squash(key)), "")
+    raise ToolError(
+        "Unknown argument %r.%s %s accepts %s."
+        % (shown, hint, tool, ", ".join(allowed) if allowed else "no arguments")
+    )
+
+
+class MCP:
+    def __init__(self, guide: Guide):
+        self.tools = {"search_restaurants": guide.search, "get_restaurant": guide.get}
+        self.arg_names = {t["name"]: tuple(t["inputSchema"]["properties"]) for t in TOOLS}
+
+    def handle(self, msg) -> tuple[int, dict | None]:
+        """Return (HTTP status, JSON-RPC reply or None for 202)."""
+        if isinstance(msg, list):
+            return 400, rpc_error(None, -32600, "Batch requests are not supported")
+        if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
+            return 400, rpc_error(None, -32600, "Invalid Request")
+        method = msg.get("method")
+        if method is None and ("result" in msg or "error" in msg):
+            return 202, None  # a client response, nothing to answer
+        if "id" not in msg:
+            if isinstance(method, str):
+                return 202, None  # notification
+            return 400, rpc_error(None, -32600, "Invalid Request")
+        rid = msg["id"]
+        if isinstance(rid, bool) or not isinstance(rid, (str, int)) or not isinstance(method, str):
+            return 400, rpc_error(None, -32600, "Invalid Request")
+        params = msg.get("params")
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            return 200, rpc_error(rid, -32602, "params must be an object")
+
+        if method == "initialize":
+            requested = params.get("protocolVersion")
+            result = {
+                "protocolVersion": requested if requested in SUPPORTED_VERSIONS else LATEST_VERSION,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": "valley-table", "title": "Valley Table", "version": SERVER_VERSION},
+                "instructions": INSTRUCTIONS,
+            }
+        elif method == "ping":
+            result = {}
+        elif method == "tools/list":
+            result = {"tools": TOOLS}
+        elif method == "tools/call":
+            name = params.get("name")
+            fn = self.tools.get(name) if isinstance(name, str) else None
+            if fn is None:
+                return 200, rpc_error(rid, -32602, "Unknown tool")
+            args = params.get("arguments")
+            if args is None:
+                args = {}
+            try:
+                if not isinstance(args, dict):
+                    raise ToolError("arguments must be an object")
+                check_arg_names(name, args, self.arg_names[name])
+                result = tool_result(fn(args))
+            except ToolError as exc:
+                result = tool_result({"error": str(exc)}, is_error=True)
+        else:
+            return 200, rpc_error(rid, -32601, "Method not found")
+        return 200, {"jsonrpc": "2.0", "id": rid, "result": result}
+
+
+class App:
+    def __init__(self, root: str, public_url: str, origins: list[str]):
+        self.assets = {}
+        for path, (name, ctype) in ASSETS.items():
+            with open(os.path.join(root, name), "rb") as fh:
+                self.assets[path] = Asset(fh.read(), ctype)
+        data = json.loads(self.assets["/api/restaurants"].body)
+        self.guide = Guide(data, public_url)
+        self.mcp = MCP(self.guide)
+        self.origins = frozenset(o.rstrip("/") for o in origins if o)
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "ValleyTable"
+    sys_version = ""
+    timeout = SOCKET_TIMEOUT
+    app: App  # set by make_server
+
+    # -- plumbing -----------------------------------------------------------
+
+    def version_string(self):
+        return self.server_version
+
+    def log_request(self, code="-", size="-"):
+        path = (getattr(self, "path", "") or "").split("?", 1)[0][:200]
+        method = getattr(self, "command", "") or "-"
+        sys.stderr.write("%s %s %s %s\n" % (self.log_date_time_string(), method, path, code))
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("%s %s\n" % (self.log_date_time_string(), fmt % args))
+
+    def send_error(self, code, message=None, explain=None):
+        self.close_connection = True
+        self.send(code, ("%s\n" % (message or "Error")).encode(), "text/plain; charset=utf-8")
+
+    def send(self, status, body=b"", content_type=None, headers=None):
+        self.send_response(status)
+        for key, value in SECURITY_HEADERS.items():
+            self.send_header(key, value)
+        if content_type:
+            self.send_header("Content-Type", content_type)
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        if status != 304:
+            self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if body and getattr(self, "command", None) != "HEAD" and status != 304:
+            self.wfile.write(body)
+
+    def send_json(self, status, payload):
+        body = json.dumps(payload, separators=(",", ":")).encode()
+        self.send(status, body, "application/json", {"Cache-Control": "no-store"})
+
+    def send_asset(self, asset: Asset, status: int = 200):
+        headers = {"Cache-Control": "no-cache", "Vary": "Accept-Encoding"}
+        if status == 200:
+            headers["ETag"] = asset.etag
+            tags = [t.strip() for t in self.headers.get("If-None-Match", "").split(",")]
+            if asset.etag in tags or "*" in tags:
+                return self.send(304, headers=headers)
+        body = asset.body
+        if self._accepts_gzip():
+            body = asset.gzipped
+            headers["Content-Encoding"] = "gzip"
+        self.send(status, body, asset.content_type, headers)
+
+    def _accepts_gzip(self) -> bool:
+        for part in self.headers.get("Accept-Encoding", "").split(","):
+            name, _, params = part.strip().partition(";")
+            if name.strip().lower() == "gzip":
+                return params.replace(" ", "") not in ("q=0", "q=0.0", "q=0.00", "q=0.000")
+        return False
+
+    def _path(self) -> str:
+        return (getattr(self, "path", "") or "").split("?", 1)[0].split("#", 1)[0]
+
+    # -- methods ------------------------------------------------------------
+
+    def do_GET(self):
+        path = self._path()
+        if path == "/healthz":
+            return self.send(200, b"ok\n", "text/plain; charset=utf-8", {"Cache-Control": "no-store"})
+        if path == "/mcp":
+            return self.send(405, b"Use POST\n", "text/plain; charset=utf-8", {"Allow": "POST"})
+        if path == "/api/search":
+            return self.search()
+        if path.startswith("/place/"):
+            rid = unquote(path[len("/place/") :])
+            status = 200 if rid in self.app.guide.by_id else 404
+            return self.send_asset(self.app.assets["/"], status)
+        asset = self.app.assets.get(path)
+        if asset is None:
+            return self.send(404, b"Not found\n", "text/plain; charset=utf-8")
+        return self.send_asset(asset)
+
+    do_HEAD = do_GET
+
+    def search(self):
+        """GET /api/search?q=words. The same matcher as search_restaurants, without filters or paging."""
+        try:
+            params = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=8)
+        except ValueError:
+            return self.send_json(400, {"error": "Bad query string"})
+        values = params.get("q") or [""]
+        query = values[0].strip()
+        if len(values) > 1 or len(query) > MAX_QUERY:
+            return self.send_json(400, {"error": "Give one q of at most %d characters" % MAX_QUERY})
+        return self.send_json(200, self.app.guide.query_matches(query))
+
+    def do_POST(self):
+        if self._path() != "/mcp":
+            return self.send(404, b"Not found\n", "text/plain; charset=utf-8")
+        # Size checks come first. A bounded body is then read in full so a rejection
+        # below never leaves unread bytes that would reset the connection.
+        length = self.headers.get("Content-Length")
+        if length is None or self.headers.get("Transfer-Encoding"):
+            self.close_connection = True
+            return self.send_json(411, rpc_error(None, -32600, "Content-Length required"))
+        try:
+            size = int(length)
+        except ValueError:
+            size = -1
+        if size < 0:
+            self.close_connection = True
+            return self.send_json(400, rpc_error(None, -32600, "Invalid Content-Length"))
+        if size > MAX_BODY:
+            self.close_connection = True
+            return self.send_json(413, rpc_error(None, -32600, "Request body too large"))
+        raw = self.rfile.read(size)
+        origin = self.headers.get("Origin")
+        if origin is not None and origin.rstrip("/") not in self.app.origins:
+            return self.send_json(403, rpc_error(None, -32600, "Origin not allowed"))
+        version = self.headers.get("MCP-Protocol-Version")
+        if version is not None and version not in SUPPORTED_VERSIONS:
+            return self.send_json(400, rpc_error(None, -32600, "Unsupported MCP-Protocol-Version"))
+        ctype = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if ctype != "application/json":
+            return self.send_json(415, rpc_error(None, -32600, "Content-Type must be application/json"))
+        try:
+            msg = json.loads(raw)
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            return self.send_json(400, rpc_error(None, -32700, "Parse error"))
+        try:
+            status, reply = self.app.mcp.handle(msg)
+            body = None if reply is None else json.dumps(reply, separators=(",", ":")).encode()
+        except Exception as exc:  # never hang up silently
+            self.log_message("mcp error %s", type(exc).__name__)
+            return self.send_json(500, rpc_error(None, -32603, "Internal error"))
+        if body is None:
+            return self.send(202)
+        return self.send(status, body, "application/json", {"Cache-Control": "no-store"})
+
+    def _not_allowed(self):
+        allow = "POST" if self._path() == "/mcp" else "GET, HEAD"
+        self.send(405, b"Method not allowed\n", "text/plain; charset=utf-8", {"Allow": allow})
+
+    do_PUT = do_DELETE = do_PATCH = do_OPTIONS = _not_allowed
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, address, handler, max_connections=MAX_CONNECTIONS):
+        super().__init__(address, handler)
+        self._slots = threading.BoundedSemaphore(max_connections)
+
+    def process_request(self, request, client_address):
+        self._slots.acquire()
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
+def make_server(root: str, host: str, port: int, public_url: str, origins: list[str]) -> Server:
+    app = App(root, public_url, origins)
+    handler = type("BoundHandler", (Handler,), {"app": app})
+    return Server((host, port), handler)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--root", default=os.path.dirname(os.path.abspath(__file__)))
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8080)
+    args = parser.parse_args()
+    public_url = os.environ.get("PUBLIC_URL", "https://mcallen.garz.ai")
+    origins = os.environ.get("ALLOWED_ORIGINS", public_url).split(",")
+    server = make_server(args.root, args.host, args.port, public_url, [o.strip() for o in origins])
+    sys.stderr.write("Valley Table listening on %s:%d\n" % (args.host, args.port))
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
