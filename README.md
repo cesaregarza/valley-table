@@ -79,6 +79,36 @@ In `/api/search` results, a checked item adds `kind: "menu"`, its `dish`,
 item has `kind: "sample"` and no anchor. The MCP tools and their schemas are
 unchanged.
 
+## Atmosphere notes
+
+A record may carry an optional `atmosphere` object for its own address, shaped
+as `{"note": "…", "checked": "YYYY-MM-DD", "sources": ["https://…"]}`. The note is
+one short paraphrase of what diners report, written by the operator from
+reviewed public pages. It holds no author names and no quoted reviews.
+
+The server accepts a note of 12 to 280 characters with no control, line break
+or invisible formatting characters, a real checked day and one or two distinct
+plain https links. Anything malformed or unsourced drops the whole note, and
+extra keys are never copied. A valid note shows near the top of that address's
+place page under From diners, with the day it was checked, a line that it is
+reported experience and links naming each source host. These links never become
+the Website or Menu buttons, and other locations of the same brand never show
+the note.
+
+Ordinary search and `search_restaurants` find the place when every remaining
+word of the query is a whole word of the note, such as "patio", "live music" or
+"lively McAllen". Words in the place's name, street or city are set aside
+first. A query with a guide food word or a cooking method gets no help from the
+note, so "patio tacos" matches as before. A note never adds a menu match and
+never reaches Explore or its index. `get_restaurant` returns the cleaned note
+and omits an invalid one. Search summaries carry no note.
+
+The checks cover shape only, so the operator reviews every note and link before
+it ships. Notes should describe the room and the service. Any word in a note is
+searchable, including filler such as "diners" and dish words outside the guide's
+food list, such as brisket. `/api/restaurants` serves the data file unchanged,
+invalid notes included.
+
 ## Explore
 
 An Explore button beside the main search opens a dialog that looks across every
