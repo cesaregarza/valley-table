@@ -3,6 +3,7 @@ python3 -m unittest discover -s tests
 They use a small fixture, not the published data.json.
 """
 
+import hashlib
 import http.client
 import importlib.util
 import json
@@ -49,6 +50,12 @@ def place(rid, name, city="McAllen", menus=None, menu=(), **extra):
 def group(source, channel, items, checked="2026-12-18"):
     return {"source": source, "checked": checked, "channel": channel,
             "items": [{"dish": d, "price": p, "methods": m} for d, p, m in items]}
+
+
+def anchor(source, channel, dish):
+    """The place-page row id for a checked item, from its source, channel and title."""
+    key = source + "\n" + (channel or "") + "\n" + dish.strip()
+    return "dish-" + hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
 FIXTURE = {
@@ -427,6 +434,7 @@ class MenuSearchTest(unittest.TestCase):
     # -- the page's query route ------------------------------------------------
 
     def test_route_agrees_with_mcp(self):
+        kinds = set()
         for q in ("fried wings", "alitas a la parrilla", "wings", "grilled chicken", "trompo",
                   "wing barn", "shrimp tacos", "fried rice", "nolana", "chicken", "Pharr",
                   "smoked fried wings", "steak enchiladas", "fries", "burger", "grilled fish"):
@@ -435,9 +443,20 @@ class MenuSearchTest(unittest.TestCase):
             self.assertEqual(data["total"], len(data["ids"]))
             mcp = {r["id"]: r for r in self.call("search_restaurants", {"query": q, "limit": 15})["results"]}
             for rid, hit in data["matches"].items():
-                self.assertEqual(hit["items"], mcp[rid]["matches"], q)
+                # The page adds only an anchor on checked items. Every other field matches MCP.
+                bare = [{k: v for k, v in m.items() if k != "anchor"} for m in hit["items"]]
+                self.assertEqual(bare, mcp[rid]["matches"], q)
                 self.assertEqual(hit["count"], mcp[rid]["matchCount"], q)
+                for m in hit["items"]:
+                    kinds.add(m["kind"])
+                    if m["kind"] == "menu":
+                        self.assertEqual(m["anchor"], anchor(m["source"], m["channel"], m["dish"]), q)
+                    else:
+                        self.assertNotIn("anchor", m, q)
+                for m in mcp[rid]["matches"]:
+                    self.assertNotIn("anchor", m, q)  # MCP shape unchanged
             self.assertEqual(set(data["matches"]), {rid for rid, r in mcp.items() if r["matches"]}, q)
+        self.assertEqual(kinds, {"menu", "sample"})  # both kinds were checked
 
     def test_route_is_compact_and_bounded(self):
         data = self.route("fried chicken")
@@ -460,7 +479,8 @@ class MenuSearchTest(unittest.TestCase):
         data = self.route("wings with fries")
         self.assertEqual(data["matches"]["la-brasa"]["items"],
                          [{"dish": "Wings with fries", "price": None, "methods": [], "channel": "delivery",
-                           "source": "https://delivery.example/la-brasa", "checked": "2026-12-18", "kind": "menu"}])
+                           "source": "https://delivery.example/la-brasa", "checked": "2026-12-18", "kind": "menu",
+                           "anchor": anchor("https://delivery.example/la-brasa", "delivery", "Wings with fries")}])
 
     # -- records -----------------------------------------------------------------
 
@@ -607,7 +627,7 @@ class MenuFrontendTest(unittest.TestCase):
         self.assertNotRegex(html, r"\sstyle=|<style|\son[a-z]+=")
         self.assertNotRegex(html, r"<script(?![^>]*src=\"/app\.js\")")
         self.assertNotRegex(html, r"(src|href)=\"(https?:)?//")
-        self.assertNotRegex(html, r"alitas|parrilla")  # English-only page copy
+        self.assertNotRegex(html, r"alitas|parrilla")  # English page copy, apart from one Explore example
 
     def test_home_styles_are_local(self):
         css = (SITE / "style.css").read_text()

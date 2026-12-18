@@ -71,7 +71,10 @@ class ServerTest(unittest.TestCase):
         for name in {name for name, _ in server.ASSETS.values()} - {"data.json"}:
             shutil.copy(SITE / name, root / name)
         (root / "data.json").write_bytes(FIXTURE_BYTES)
-        cls.httpd = server.make_server(str(root), "127.0.0.1", 0, ORIGIN, [ORIGIN])
+        # No index or key is read here. Explore has its own tests.
+        off = mock.Mock(return_value=mock.Mock(available=False))
+        with mock.patch.object(server.discovery, "Explorer", off):
+            cls.httpd = server.make_server(str(root), "127.0.0.1", 0, ORIGIN, [ORIGIN])
         cls.port = cls.httpd.server_address[1]
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
 
@@ -168,10 +171,12 @@ class ServerTest(unittest.TestCase):
         self.assertRegex(s["today"], r"^\d{4}-\d{2}-\d{2}$")
         self.assertEqual(s["bands"], [1, 21, 1, 0, 1])
         self.assertEqual(s["median"], 11)
+        self.assertIs(s["explore"], False)
         self.assertEqual(len(s["restaurants"]), 24)
         first = s["restaurants"][0]
         self.assertEqual(set(first), {"id", "name", "brand", "street", "city", "cuisine", "food", "price",
-                                      "activity", "facets", "listed"})
+                                      "activity", "facets", "listed", "menuCount"})
+        self.assertEqual({it["menuCount"] for it in s["restaurants"]}, {0})
         brands = {it["id"]: it["brand"] for it in s["restaurants"]}
         self.assertEqual((brands["bbq-pharr"], brands["taco-uno"]), ("Pharr BBQ", ""))
         resp, data = self.request("HEAD", "/api/guide")
@@ -209,15 +214,17 @@ class ServerTest(unittest.TestCase):
         ))
 
     def test_unknown_paths_404(self):
-        for path in ("/data.json", "/server.py", "/../server.py", "/site/index.html"):
+        for path in ("/data.json", "/server.py", "/../server.py", "/site/index.html", "/menu.idx",
+                     "/discovery.py", "/semantic.py", "/api/explore/x"):
             resp, _ = self.request("GET", path)
             self.assertEqual(resp.status, 404, path)
 
     def test_mcp_get_and_delete_405(self):
-        for method in ("GET", "DELETE"):
-            resp, _ = self.request(method, "/mcp")
-            self.assertEqual(resp.status, 405)
-            self.assertEqual(resp.getheader("Allow"), "POST")
+        for path in ("/mcp", "/api/explore"):
+            for method in ("GET", "DELETE"):
+                resp, _ = self.request(method, path)
+                self.assertEqual(resp.status, 405)
+                self.assertEqual(resp.getheader("Allow"), "POST")
 
     # -- MCP transport -------------------------------------------------------
 
