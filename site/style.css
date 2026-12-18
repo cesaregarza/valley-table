@@ -892,6 +892,16 @@ a.dish-name:hover {
   color: var(--vt-muted);
 }
 
+/* The guide's own dish line can run long, so it holds to two lines. */
+.is-note .dish-name {
+  display: -webkit-box;
+  overflow: hidden;
+  font-weight: 500;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
 .dish-price {
   font-family: var(--vt-mono);
   font-weight: 600;
@@ -1984,12 +1994,6 @@ p.extra-block {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-  }
-
-  .trow .facts {
-    grid-template-columns: 38px minmax(0, 1fr);
-    row-gap: 0;
-    margin-top: 5px;
   }
 
   .trow .col-where {

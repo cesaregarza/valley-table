@@ -52,9 +52,12 @@ pages and MCP never leave the server.
 `/api/guide` is the only list the page fetches. Each restaurant row carries
 `menuCount`, the number of checked menu items on its page, which drives the
 "With a checked menu" pick, and `kinds`, the ids of the food groups and kinds
-it belongs to. The top-level `food` list is the selector's tree, `limits` holds
-the upper bounds of the first three price tiers, and the `explore` flag says
-whether live Explore phrases are on.
+it belongs to. Its `proof` maps each kind a dish put it in to what names that
+dish there: `from` is `menu` for a checked item, with its `dish`, `price` and
+`anchor`, `sample` for an earlier sample, with its `dish` and `price`, or `note`
+when the row's own `food` line names it. The top-level `food` list is the
+selector's tree, `limits` holds the upper bounds of the first three price
+tiers, and the `explore` flag says whether live Explore phrases are on.
 
 The search page sends its query to `/api/search`, which uses the same matcher as
 the MCP `search_restaurants` tool without filters or paging. The restaurant ids
@@ -121,9 +124,10 @@ address with a query string, and Back returns to the start page.
 - **Food.** The selector lists nine groups, each with the kinds inside it. A
   kind may sit in more than one group, such as ramen in Asian and in Noodles,
   and has the same restaurants in each. A kind that names a dish counts every
-  restaurant with that dish on its menu or in its description, whatever the
-  restaurant's cuisine. Several food picks widen the list. Typing in the
-  selector or in the main search box offers the kinds whose names match.
+  restaurant with that dish on its menu, in its dish line or in its
+  description, whatever the restaurant's cuisine. Several food picks widen the
+  list. Typing in the selector or in the main search box offers the kinds whose
+  names match.
 - **Price.** The four tiers are the priced bands under
   [Hours and prices](#hours-and-prices), shown as $ to $$$$. A place with no
   estimate has no tier and drops out when a tier is picked.
@@ -133,6 +137,10 @@ address with a query string, and Back returns to the start page.
 - **The list** grows by a fixed step with a "Show more" button and says how
   many it shows. At its end it offers each pick to drop, with the size of the
   wider list.
+- **A card** names a dish only as the reason the restaurant is listed: the menu
+  items a search found, or, under a picked dish, the item that names it, marked
+  as on the menu, in an earlier sample or in the guide's notes. A place's own
+  dish line stays on its place page.
 
 The groups and kinds are one table in `site/foods.py`, and the server works out
 each restaurant's kinds from the guide data when it builds `/api/guide`. The

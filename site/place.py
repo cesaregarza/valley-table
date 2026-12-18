@@ -703,12 +703,11 @@ def card(x: dict) -> str:
         '<div class="card-top"><span class="card-city">%s</span>%s</div>'
         '<div class="card-main"><span class="card-name">%s</span>%s</div>'
         '<div class="card-cuisine">%s</div>'
-        '<dl class="card-facts">%s%s%s</dl>'
+        '<dl class="card-facts">%s%s</dl>'
         "</a></li>"
     ) % (
         esc(place_href(str(x.get("id")))), esc(text(x.get("city"))), flag, esc(text(x.get("name"))), price_html,
-        esc(text(x.get("cuisine"))), fact("Dish", text(x.get("food"))), fact("Hours", hours_text),
-        fact("Street", text(x.get("street"))),
+        esc(text(x.get("cuisine"))), fact("Hours", hours_text), fact("Street", text(x.get("street"))),
     )
 
 

@@ -176,13 +176,18 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(len(s["restaurants"]), 24)
         first = s["restaurants"][0]
         self.assertEqual(set(first), {"id", "name", "brand", "street", "city", "cuisine", "food", "price",
-                                      "activity", "facets", "listed", "menuCount", "kinds"})
+                                      "activity", "facets", "listed", "menuCount", "kinds", "proof"})
         # The food tree for the selector, and each location's picks from it.
         self.assertEqual([g["id"] for g in s["food"]], [g.id for g in server.foods.GROUPS])
         picks = {g["id"] for g in s["food"]} | {k["id"] for g in s["food"] for k in g["kinds"]}
         kinds = {it["id"]: it["kinds"] for it in s["restaurants"]}
         self.assertTrue(all(found and set(found) <= picks for found in kinds.values()))
         self.assertEqual(kinds["pho-mission"], ["asian", "noodles", "pho", "vietnamese"])
+        # What names each dish kind at a location, for the kinds a dish put it in.
+        for it in s["restaurants"]:
+            self.assertLessEqual(set(it["proof"]), set(it["kinds"]), it["id"])
+            self.assertLessEqual({p["from"] for p in it["proof"].values()}, set(server.foods.PROOF_ORDER), it["id"])
+        self.assertTrue(any(it["proof"] for it in s["restaurants"]))
         self.assertEqual({it["menuCount"] for it in s["restaurants"]}, {0})
         brands = {it["id"]: it["brand"] for it in s["restaurants"]}
         self.assertEqual((brands["bbq-pharr"], brands["taco-uno"]), ("Pharr BBQ", ""))

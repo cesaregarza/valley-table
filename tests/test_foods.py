@@ -1,5 +1,5 @@
 """Tests for site/foods.py, the food groups and kinds of the home page selector, and for
-Guide.serving, which finds the restaurants of a dish kind. Run with
+Guide.serving, which finds the restaurants of a dish kind and what names the dish at each. Run with
 python3 -m unittest discover -s tests
 They use a small fixture, not the published data.json.
 """
@@ -110,7 +110,7 @@ class TableTest(unittest.TestCase):
 class AssignTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.tree, cls.picks = foods.assign(*build())
+        cls.tree, cls.picks, cls.proofs = foods.assign(*build())
         cls.groups = {g["id"]: g for g in cls.tree}
 
     def kinds(self, group):
@@ -165,6 +165,21 @@ class AssignTest(unittest.TestCase):
             self.assertEqual(picks, sorted(picks))
         self.assertEqual(self.picks["ethiopian"], ["more"])
 
+    def test_a_dish_keeps_the_item_that_put_the_location_there(self):
+        # One dish may be the reason for two kinds.
+        item = {"from": "sample", "dish": "Birria ramen", "price": 9}
+        self.assertEqual(self.proofs["taq-2"], {"ramen": item, "birria": item})
+        self.assertEqual(self.proofs["marisco"]["shrimp"]["dish"], "Shrimp cocktail")
+        for rid, proofs in self.proofs.items():
+            self.assertTrue(proofs, rid)
+            self.assertLessEqual(set(proofs), set(self.picks[rid]), rid)
+
+    def test_a_cuisine_line_needs_no_proof(self):
+        # A sushi bar is Japanese by its cuisine line, which the card already shows.
+        self.assertIn("japanese", self.picks["sushi"])
+        self.assertEqual(set(self.proofs["sushi"]), {"ramen"})
+        self.assertNotIn("ethiopian", self.proofs)
+
 
 class ServingTest(unittest.TestCase):
     @classmethod
@@ -173,11 +188,26 @@ class ServingTest(unittest.TestCase):
             place("bakery", "Sweet Crumb", "Bakery", description="Known for tres leches and fresh pho on Fridays."),
             fried("wings", "Wing Stop", "Wings", "Fried Wings"),
             place("wings-sample", "Wing Shack", "Wings", ["Fried Wings"], description="Fried wings by the pound."),
+            place("noted", "Saigon Corner", "Vietnamese", food="Pho with brisket"),
+            place("both", "Corner Bar", "Bar and grill", ["Old ramen"], food="House ramen",
+                  menus=[{"source": "https://example.com/menu/both", "checked": "2026-12-18", "channel": "pickup",
+                          "items": [{"dish": "Spicy ramen", "price": 11}]}]),
         ])
 
     def test_menu_items_and_descriptions_count(self):
-        self.assertEqual(self.guide.serving("ramen"), {"taq-2", "sushi"})
+        self.assertEqual(set(self.guide.serving("ramen")), {"taq-2", "sushi", "both"})
         self.assertIn("bakery", self.guide.serving("pho"))
+
+    def test_the_proof_is_the_strongest_thing_that_names_the_food(self):
+        ramen, pho = self.guide.serving("ramen"), self.guide.serving("pho")
+        # A checked item with a row on the place page comes before a sample and the dish line.
+        self.assertEqual({k: v for k, v in ramen["both"].items() if k != "anchor"},
+                         {"from": "menu", "dish": "Spicy ramen", "price": 11})
+        self.assertRegex(ramen["both"]["anchor"], r"^dish-[0-9a-f]{16}$")
+        self.assertEqual(ramen["taq-2"], {"from": "sample", "dish": "Birria ramen", "price": 9})
+        self.assertEqual(pho["noted"], {"from": "note"})
+        # A description names the food without anything to show for it.
+        self.assertIsNone(pho["bakery"])
 
     def test_name_and_street_words_never_count(self):
         # The ordinary search reads "pho" in a name or a street as a place word. A dish kind must not.
@@ -185,7 +215,7 @@ class ServingTest(unittest.TestCase):
         self.assertNotIn("taphouse", self.guide.serving("pho"))
 
     def test_a_stated_method_needs_a_menu_item(self):
-        self.assertEqual(self.guide.serving("fried wings"), {"wings"})
+        self.assertEqual(set(self.guide.serving("fried wings")), {"wings"})
 
 
 if __name__ == "__main__":

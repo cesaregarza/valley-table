@@ -24,6 +24,9 @@
     listing: "Public listing",
   };
   const ANCHOR = /^dish-[0-9a-f]{16}$/;
+  // Where the dish that put a restaurant in a picked food was read, strongest first.
+  const PROOF = { menu: "On the menu", sample: "In an earlier sample", note: "In the guide's notes" };
+  const PROOFS = 3; // most dishes one card shows for the picked foods
   const PICKS = 12; // most dishes a mood or a similar-dishes answer shows
   const VIBES = { comfort: "Comfort food", share: "For sharing", sweet: "Sweet tooth", date: "Date night", brunch: "Brunch" };
   const FALLBACK_MOODS = ["comfort", "share", "sweet"]; // offered when similar dishes come back empty
@@ -122,6 +125,20 @@
     };
   }
 
+  // What names each dish kind at one location, by kind id: a checked item with its row on the place
+  // page, an earlier sample, or the guide's own dish line. Anything else is dropped.
+  function readProof(raw, dishLine) {
+    const out = new Map();
+    for (const [kind, p] of Object.entries(raw && typeof raw === "object" ? raw : {})) {
+      if (!PICK_ID.test(kind) || !p || !Object.hasOwn(PROOF, p.from)) continue;
+      const anchor = p.from === "menu" && typeof p.anchor === "string" && ANCHOR.test(p.anchor) ? p.anchor : "";
+      const dish = p.from === "note" ? dishLine : str(p.dish);
+      if (!dish || (p.from === "menu" && !anchor)) continue;
+      out.set(kind, { from: p.from, dish, price: p.from !== "note" && num(p.price) !== null && p.price >= 0 ? p.price : null, anchor });
+    }
+    return out;
+  }
+
   function fmtDate(d) {
     const [y, m, dd] = d.split("-").map(Number);
     return new Date(Date.UTC(y, m - 1, dd)).toLocaleDateString("en-US", {
@@ -164,7 +181,7 @@
       street: str(r.street),
       city: str(r.city),
       cuisine: str(r.cuisine),
-      food: str(r.food),
+      proof: readProof(r.proof, str(r.food)),
       price: price !== null && price >= 0 ? price : null,
       activity: Object.hasOwn(NOTES, r.activity) ? r.activity : r.activity === "recent" ? "recent" : "unknown",
       kinds: Array.isArray(r.kinds) ? r.kinds.filter((k) => typeof k === "string" && PICK_ID.test(k)) : [],
@@ -207,11 +224,14 @@
     const tree = readTree(data.food);
     const labels = new Map(); // pick id -> label
     const parents = new Map(); // kind id -> labels of the groups that list it
+    const proves = new Map(); // pick id -> the kinds whose proof says why a restaurant is under that pick
     for (const g of tree) {
       labels.set(g.id, g.label);
+      proves.set(g.id, g.dishes ? g.kinds.map((k) => k.id) : []);
       for (const k of g.kinds) {
         labels.set(k.id, k.label);
         parents.set(k.id, [...(parents.get(k.id) || []), g.label]);
+        proves.set(k.id, [k.id]);
       }
     }
     return {
@@ -225,6 +245,7 @@
       tree,
       labels,
       parents,
+      proves,
     };
   }
 
@@ -416,7 +437,6 @@
       el("div", { class: "card-main" }, el("span", { class: "card-name" }, name), signs(it)),
       el("div", { class: "card-sub" }, el("span", { class: "cuisine" }, it.cuisine), about(it)),
       el("div", { class: "facts" },
-        el("span", { class: "fact-label" }, "Dish"), it.food ? cut(it.food) : muted("not listed"),
         el("span", { class: "fact-label" }, "Hours"), listedCard(it.listed),
         el("span", { class: "fact-label" }, "Street"), cut(it.street)));
   }
@@ -425,8 +445,7 @@
     return el("a", { class: "trow", href: placeUrl(it.id), "data-id": it.id },
       el("div", { class: "col-place" },
         el("div", { class: "card-name" }, name),
-        el("div", { class: "cuisine" }, it.cuisine),
-        el("div", { class: "facts" }, el("span", { class: "fact-label" }, "Dish"), it.food ? cut(it.food) : muted("not listed"))),
+        el("div", { class: "cuisine" }, it.cuisine)),
       el("div", { class: "col-where" },
         el("span", { class: "where-city" }, it.city),
         el("span", { class: "where-street" }, it.street),
@@ -481,6 +500,31 @@
     return dishBlock(label, rep, items, state.menus ? 0 : hit.count - items.length, false);
   }
 
+  // The dishes that put one location under the picked foods: one per picked dish kind, a dish
+  // named once, strongest proof first. Empty when no dish is picked or the cuisine line is the reason.
+  function proofsFor(it) {
+    const kinds = new Set([...state.food].flatMap((id) => guide.proves.get(id) || []));
+    const seen = new Set();
+    return [...kinds].map((k) => it.proof.get(k))
+      .filter((p) => p && !seen.has(p.dish.toLowerCase()) && seen.add(p.dish.toLowerCase()))
+      .sort((a, b) => Object.keys(PROOF).indexOf(a.from) - Object.keys(PROOF).indexOf(b.from))
+      .slice(0, PROOFS);
+  }
+
+  // Why a restaurant is in a list picked by dish, one block for each place the dishes were read.
+  // A checked item links to its line on the place page, which holds its source, and only that
+  // block offers the rest of the checked menu.
+  function proofBlocks(it, proofs) {
+    return Object.keys(PROOF).map((from) => proofs.filter((p) => p.from === from)).filter((group) => group.length > 0)
+      .map((group) => el("div", { class: "dish-block" },
+        el("div", { class: "dish-head" }, el("span", { class: "dish-label" }, PROOF[group[0].from]), group[0].from === "menu" && menuLink(it)),
+        el("ul", { class: "dish-items" }, group.map((p) => el("li", { class: p.from === "menu" ? null : "is-" + p.from },
+          p.anchor
+            ? el("a", { class: "dish-name", href: placeUrl(it.id) + "#" + p.anchor, "data-id": it.id }, p.dish)
+            : el("span", { class: "dish-name" }, p.dish),
+          p.price !== null && el("span", { class: "dish-price" }, money(p.price)))))));
+  }
+
   function branchList(members, rep, all, found) {
     const filtered = members.length !== all;
     return el("details", { class: "extra-block branches", "data-key": rep.key, open: openKeys.has(rep.key) },
@@ -495,19 +539,21 @@
       })));
   }
 
-  // One row per restaurant. The representative is the first branch with matching menu items, else the first sorted one.
+  // One row per restaurant. The representative is the first branch with matching menu items, else
+  // the first with a dish for the picked foods, else the first sorted one. A card gives one reason:
+  // what a search found on the menu, else the dishes that put it under the picked foods.
   function entry(members, found, wide) {
     const hitOf = (b) => (found && found.matches.get(b.id)) || null;
-    const rep = members.find(hitOf) || members[0];
+    const rep = members.find(hitOf) || members.find((b) => proofsFor(b).length > 0) || members[0];
     const all = guide.byKey.get(rep.key).length;
     const name = members.length > 1 ? rep.brand : rep.name;
     const hit = hitOf(rep);
     const showHit = Boolean(hit) && (!state.menus || checkedHit(found, rep.id));
     const extras = [
-      showHit && foundBlock(hit, rep),
+      showHit ? foundBlock(hit, rep) : proofBlocks(rep, proofsFor(rep)),
       members.length > 1 && branchList(members, rep, all, found),
       members.length === 1 && all > 1 && el("p", { class: "extra-block extra-label" }, `1 of ${int(all)} locations matches`),
-    ].filter(Boolean);
+    ].flat().filter(Boolean);
     return el("li", { class: "entry", "data-key": rep.key },
       wide ? tableRow(rep, name) : card(rep, name, members.length),
       extras.length > 0 && el("div", { class: "extra" }, extras));
