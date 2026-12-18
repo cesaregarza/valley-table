@@ -289,6 +289,20 @@ class MenuSearchTest(unittest.TestCase):
             self.assertNotIn("name-fried-wings", ids, q)
             self.assertNotIn("name-grilled-chicken", ids, q)
 
+    def test_distinctive_method_names_before_an_explicit_city(self):
+        for query, rid in (("Semper Fried in McAllen", "semper"),
+                           ("Kiri Kiri Korean Fried Chicken in McAllen, TX", "kiri"),
+                           ("Sr. Cruda Ceviche & Micheladas en McAllen, Texas", "cruda")):
+            data = self.route(query)
+            self.assertEqual(data["places"], [rid], query)
+            self.assertEqual((data["exact"], data["matches"]), ([], {}), query)
+            self.assertEqual(self.ids(query), [rid], query)
+        for query in ("Kiri Kiri Korean Fried Chicken in Pharr", "Kiri Kiri Korean Fried Chicken McAllen",
+                      "Kiri Fried in McAllen", "Sr. Cruda en McAllen", "Fried Wings in McAllen",
+                      "Grilled Chicken en McAllen TX"):
+            self.assertEqual(self.route(query)["places"], [], query)
+        self.assertIn("wing-barn", self.route("fried wings in McAllen")["matches"])
+
     def test_exact_full_title_with_a_stated_method(self):
         guide = server.Guide({"restaurants": [
             place("dumpling", "Dumpling Den", menus=[group("https://dumpling.example/menu", "restaurant", [

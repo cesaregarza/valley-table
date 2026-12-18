@@ -451,14 +451,14 @@ class Query:
         # restaurant names, street names and dishes.
         end = toks[:-1] if toks and toks[-1] in ("tx", "texas") else toks
         self.city = next((c for c in cities if end[-len(c):] == c), None)
-        self.local_name_key = ""
+        name = []
+        explicit_city = False
         if self.city:
             toks = end
             name = toks[:-len(self.city)]
             if name and name[-1] in LOCATION_JOINERS:
+                explicit_city = name[-1] in ("in", "en")
                 name = name[:-1]
-            if any(w not in SYNONYMS and w not in STOPWORDS for w in name):
-                self.local_name_key = "".join(name)
         # Require adjacent address words, so Suite N cannot satisfy N Main St.
         # Only rewrite those positions, preserving "street tacos on Main Street"
         # and leaving the city ("South Padre Island") out of street parsing.
@@ -474,6 +474,7 @@ class Query:
         self.methods: set[str] = set()
         self.concepts: list[str] = []
         self.words: list[str] = []
+        distinctive_name = False
         i = 0
         while i < len(toks):
             for phrase, method in METHOD_PHRASES:
@@ -490,6 +491,11 @@ class Query:
                         self.concepts.append(concept)
                 elif t not in STOPWORDS and t not in self.words:
                     self.words.append(t)
+                    if i <= len(name):
+                        distinctive_name = True
+        # Only words before the city and outside food or method phrases can
+        # identify a business. A method-bearing name needs an explicit in/en.
+        self.local_name_key = "".join(name) if distinctive_name and (not self.methods or explicit_city) else ""
         self.empty = not (self.methods or self.concepts or self.words)
 
     def covers(self, toks: list[str], dish_words: list[str]) -> bool:
@@ -637,9 +643,8 @@ class Guide:
         if not exact:
             if q.city and q.city != ix["city"]:
                 return Match(False, [])
-            # A full name before the city can contain another street ("7th
-            # Avenue Cafe in Mission"). Keep the stricter method rule below.
-            if not q.methods and q.local_name_key in ix["name_keys"]:
+            # A full name before the city can itself contain a street or method.
+            if q.local_name_key in ix["name_keys"]:
                 return Match(True, [], place=True)
             if not q.street <= ix["street"]:
                 return Match(False, [])
