@@ -55,6 +55,66 @@ async function exercise(browser, phone) {
     assert.ok(Math.abs(y - await position()) < 12, "Back should restore the previous scroll position");
   };
 
+  const startArea = at("#start").getByRole("combobox", { name: "Food district" });
+  const area = at("#side").getByRole("combobox", { name: "Food district" });
+  const branches = (list = "#list") => at(list + " .entry > a").evaluateAll((rows) => rows.map((a) => a.dataset.id));
+  await go();
+  await startArea.press("ArrowDown");
+  assert.equal(await startArea.inputValue(), "palms-crossing");
+  assert.match(await startArea.locator("option:checked").innerText(), /Palms Crossing, McAllen \(6\)/);
+  await at("#start [data-tier='2']").click();
+  await at("#start [data-act=food-open]").click();
+  await at("#food-q").fill("Mexican");
+  await at("#food-hits [data-id=mexican]").click();
+  await at("#food-show").click();
+  const shared = page.url();
+  const params = new URL(shared).searchParams;
+  assert.equal(params.get("district"), "palms-crossing");
+  assert.equal(params.get("food"), "mexican");
+  assert.equal(params.get("price"), "3");
+  assert.deepEqual(await branches(), ["M1832"]);
+  assert.equal(await at("#shown").innerText(), "1 result shown");
+  await back(at("#list .entry > a"));
+  assert.equal(page.url(), shared);
+  await page.reload();
+  await settle();
+  assert.equal(await area.inputValue(), "palms-crossing");
+  assert.deepEqual(await branches(), ["M1832"]);
+  await at("#widen [data-drop=all]").click();
+  assert.equal(await area.inputValue(), "");
+  assert.equal(new URL(page.url()).search, "?show=all");
+
+  await go("?district=la-plaza");
+  assert.equal((await branches()).length, 8);
+  await at("#q").fill("Taco Palenque");
+  await at("#q").press("Enter");
+  await settle();
+  // The exact name leads. Palenque Grill also has a matching menu item here.
+  assert.deepEqual(await branches(), ["V74f64ce9a0", "V8357c25ec0"]);
+  assert.equal(await at("#list .branches").count(), 0);
+  await area.selectOption("10th-auburn");
+  await at("#sort").selectOption("price");
+  assert.deepEqual(await branches(), ["Vd522fb7f8d"]);
+  await back(at("#list .entry > a"));
+  assert.equal(await area.inputValue(), "10th-auburn");
+  if (phone) {
+    await at("#chip-price").tap();
+    await at("#narrow .district select").selectOption("la-plaza");
+    await at("#narrow [data-act=close]").tap();
+    assert.equal(await area.inputValue(), "10th-auburn");
+    assert.deepEqual(await branches(), ["Vd522fb7f8d"]);
+  }
+  await area.selectOption("");
+  assert.ok(await at("#list .branches").count());
+  await go("?district=palms-crossing&price=1");
+  assert.deepEqual(await branches(), []);
+  await at("#widen [data-drop=district]").click();
+  assert.equal(new URL(page.url()).search, "?price=1");
+  assert.ok((await branches()).length > 0);
+  await go("?district=unknown&food=ramen");
+  assert.equal(await area.inputValue(), "");
+  assert.ok((await branches()).length > 0);
+
   for (const key of ["Enter", "Space", "click"]) {
     await go();
     await at("#q").fill("ram");
@@ -153,6 +213,21 @@ async function exercise(browser, phone) {
   }
   await back(at("#similar-list a.dish-name").first());
   assert.deepEqual(requests, [{ vibe: "date" }, { local: true, query: "chicken burger" }]);
+
+  await area.selectOption("10th-dove");
+  assert.deepEqual(await branches("#similar-list"), ["M1101"]);
+  await area.selectOption("la-plaza");
+  assert.deepEqual(await branches("#similar-list"), []);
+  assert.equal(requests.length, 2);
+  await go();
+  await startArea.selectOption("10th-auburn");
+  await at("#start [data-vibe=comfort]").click();
+  await settle();
+  assert.deepEqual(await branches(), ["M2091"]);
+  await area.selectOption("10th-dove");
+  assert.deepEqual(await branches(), ["R28"]);
+  assert.equal(new URL(page.url()).search, "?mood=comfort&district=10th-dove");
+  assert.deepEqual(requests.slice(2), [{ vibe: "comfort" }]);
 
   // Simulate an older guide and one with both providers. Intercept every Explore POST.
   for (const typesafe of [false, true]) {

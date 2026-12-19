@@ -126,11 +126,18 @@ invalid notes included.
 
 ## The home page
 
-The page opens on a start page with no list: the search box, four price tiers,
-a food line, five moods and one button that shows the list. The list opens from
+The start page has a search box, a district picker, four price tiers, a food
+line, five moods and one button that shows the list. The list opens from
 that button, from a search, from a pick under the search box or from any
 address with a query string, and Back returns to the start page.
 
+- **Food district.** A visitor can pick an area before searching or change it
+  above the list on a phone and in the sidebar on desktop. For example,
+  `/?district=palms-crossing` opens the Palms Crossing restaurants directly.
+  The guide applies all picks to each branch before grouping brands. All areas
+  includes every branch, even ones outside the six featured districts. An
+  unknown district link uses All areas and keeps the other valid picks.
+  See the [district review](research/districts.md) for coverage and corrections.
 - **Food.** The selector lists nine groups, each with the kinds inside it. A
   kind may sit in more than one group, such as ramen in Asian and in Noodles,
   and has the same restaurants in each. A kind that names a dish counts every
@@ -144,6 +151,8 @@ address with a query string, and Back returns to the start page.
 - **Counts.** The number beside a choice is how many restaurants the list would
   hold with that choice and the picks in every other control. Locations of one
   brand count as one restaurant. A choice that would show nothing is dimmed.
+  During searches, districts stay selectable even with zero direct results
+  because a similar dish may still match there.
 - **With a checked menu.** For a place search or when browsing, any checked
   item at the location counts. A dish search requires a matching checked item.
   Earlier samples never qualify.
@@ -168,9 +177,10 @@ each restaurant's kinds from the guide data when it builds `/api/guide`. The
 rules for which restaurants fit the picks and for every count are in
 `site/list.js`, which the page loads before `site/app.js`.
 
-The list's address holds the picks: `q` for the search, `food` and `price` as
-comma-separated lists (price tiers count from 1), `menus=1`, `sort`, or `mood`
-alone. `/?show=all` is the whole list. The start page keeps its address bare.
+The list's address holds the district ID in `district`, the search in `q`,
+comma-separated lists in `food` and `price` (price tiers count from 1),
+`menus=1` and `sort`. A `mood` can share a link with a district.
+`/?show=all` is the whole list. The start page keeps its address bare.
 Back restores the number of rows shown, expanded branches, scroll position
 and selected link once the results arrive. When the link came from Similar
 dishes, the page keeps the returned suggestions in the history entry so
@@ -186,14 +196,18 @@ it two ways.
   sends the phrase for a live ranking, as described under
   [Privacy and provider behavior](#privacy-and-provider-behavior). When they
   are off, the words are matched against menus in the guide and nothing leaves
-  the server. The page applies the current food and price picks to the
+  the server. The page applies the current district, food and price picks to the
   restaurants in the returned suggestions, including when a pick changes.
   Price uses the estimated meal per person. A dish can cost more or less.
 - **A mood button**: Comfort food, For sharing, Sweet tooth, Date night or
   Brunch. Moods match dish names against fixed food lists on the server and
-  never call either provider. A mood is a list of its own, so choosing one clears the
-  other picks, and a search or a pick made while a mood is shown leaves the
-  mood.
+  never call either provider. Choosing a mood keeps the district and clears
+  the other picks. Changing districts keeps the mood. Picking food, price,
+  checked menus or a new search leaves the mood.
+
+Both lists filter the returned suggestions by district in the browser. The
+server still ranks the whole guide and limits each list to 12 suggestions,
+so an empty district result can miss other matching dishes there.
 
 Suggestions are based on dish names only and do not verify ambience or dietary
 safety. The panel says so when it finds nothing.
@@ -415,7 +429,7 @@ For the optional browser checks, run the local server with
 In an environment with Playwright and Chromium available, run
 `node tests/diner.browser.cjs 8080`. Set `CHROMIUM` to the executable path
 to use a system installation. These phone and desktop checks exercise
-keyboard selection, filters, delayed searches on Back and the opt-in
+keyboard selection, district links, filters, delayed searches on Back and the opt-in
 Explore controls. The browser allows only loopback requests, simulates both
 provider disclosures and intercepts the live Explore requests.
 
@@ -423,7 +437,8 @@ provider disclosures and intercepts the live Explore requests.
 
 `research/import_menus.py` merges reviewed menu posts into a copy of the
 snapshot offline. `research/build_index.py` builds and checks the Explore index.
-See `research/README.md`.
+See `research/README.md`. After an area review, `research/build_districts.py`
+copies the [reviewed membership](research/districts.json) into `site/list.js`.
 
 ## Deployment
 
