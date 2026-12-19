@@ -757,6 +757,30 @@ class RerunTests(Base):
         replacement = feature(3, 400, "MAIN", postyp="ST")
         self.assertEqual(self.edition(replacement, previous=first)["summary"]["exportable"], 0)
 
+    def test_cached_suite_cannot_replace_a_confirmed_site_without_review(self):
+        street = "400 N Main St, Suite A"
+        cat = {"restaurants": [{"id": "B", "street": street, "city": "McAllen"}]}
+        pts = self.write_points([
+            feature(1, 400, "MAIN", predir="N", postyp="ST"),
+            feature(2, 400, "MAIN", predir="N", postyp="ST", unit="A", y=26.21),
+        ])
+        pin = review(street, "McAllen", "confirm", objectid=1, lat=26.2, lon=-98.23)
+        first, _ = self.go(cat=cat, pts=pts, reviews=[pin])
+        self.assertEqual(self.address(first, "B")["automatic"]["accuracy"], "unit")
+        repeated, _ = self.go(cat=cat, pts=pts, previous=first, reviews=[pin])
+        self.assertEqual(geo.export_view(repeated)["coordinates"][0]["accuracy"], "site")
+        for reviews, reasons in ((None, []), ([dict(pin, lat=26.2005)], ["point_changed"]),
+                                 ([dict(pin, objectid=3)], ["objectid_not_found"])):
+            with self.subTest(reasons=reasons):
+                held, _ = self.go(cat=cat, pts=pts, previous=repeated, reviews=reviews)
+                self.assertEqual(held["summary"]["reused"], 1)
+                refused = held["summary"]["reviews_unapplied"]
+                self.assertEqual([r["why"] for r in refused], reasons)
+                self.assertEqual(geo.export_view(held)["coordinates"], [])
+                fresh = dict(pin, objectid=2, lat=26.21)
+                cleared, _ = self.go(cat=cat, pts=pts, previous=held, reviews=[fresh])
+                self.assertEqual(geo.export_view(cleared)["coordinates"][0]["accuracy"], "unit")
+
     def test_same_inputs_give_identical_bytes(self):
         _, first = self.go()
         _, second = self.go()

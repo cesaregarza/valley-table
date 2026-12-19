@@ -218,7 +218,8 @@ two directions. It applies only when all of these hold.
   With `--previous`, an applied confirmation binds that address to the
   reviewed object and position. A changed object or a shift beyond one metre
   requires a fresh decision even if the automatic match has high confidence.
-  A refused first submission establishes no such hold.
+  Omitting `--reviews` or submitting a refused decision cannot release a
+  different cached candidate. A refused first submission establishes no hold.
 
 The reasons for a refused confirmation are `address_incomplete`,
 `objectid_not_found`, `street_mismatch`, `locality_mismatch`, `point_invalid`,

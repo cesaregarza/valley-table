@@ -939,15 +939,18 @@ def build(restaurants, index, info, as_of, *, reviews=None, previous=None, editi
             reused_count += 1
         else:
             auto = match_address(parsed, form, index, as_of)
-        base = baseline(prev, cache != "valid") if prev else None
-        if base and (cache != "valid" or base.get("held")):
-            auto = moved_check(auto, base, as_of)
         review = reviews.get(key)
         manual = None
         if review is not None:
             manual, why = apply_review(review, parsed, form, index)
             if manual is None:
                 unapplied.append({"street": review["street"], "city": review["city"], "why": why})
+        # A cached match can be for a different point than the one confirmed.
+        # Check that fallback too if no review supplies a position this time.
+        base = baseline(prev, cache != "valid") if prev else None
+        reviewed_position = manual is not None and manual["lat"] is not None
+        if base and (cache != "valid" or not reviewed_position):
+            auto = moved_check(auto, base, as_of)
         if manual is not None:
             reviewed += 1
             final = {**manual, "confidence": "reviewed", "date": review["date"]}
@@ -962,7 +965,7 @@ def build(restaurants, index, info, as_of, *, reviews=None, previous=None, editi
         )
         # A gap must not erase a position or lift a hold. An applied review
         # with a position supplies the next baseline through its correction.
-        if base and (manual is None or manual["lat"] is None):
+        if base and not reviewed_position:
             if auto["reason"] == "point_moved":
                 base = {**base, "held": True}
             if auto["status"] != "exact" or "objectid" in base:
