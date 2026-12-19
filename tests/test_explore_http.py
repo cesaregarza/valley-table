@@ -63,6 +63,7 @@ class FakeExplorer:
     """Records calls. Each test sets result or error."""
 
     available = True
+    typesafe = True
 
     def __init__(self, guide, root):
         self.guide, self.root = guide, root
@@ -156,6 +157,17 @@ class ExploreHTTPTest(unittest.TestCase):
         self.post({"vibe": "brunch"})
         self.assertEqual(self.explorer.calls, [{"query": "pho", "vibe": None},
                                                {"query": None, "vibe": "brunch"}])
+
+    def test_typesafe_is_opt_in_only_for_live_queries(self):
+        body = {"query": "  caldo  ", "typesafe": True}
+        self.assertRefused(403, body, Origin=OTHER)
+        self.assertRefused(400, {**body, "local": True})
+        self.assertRefused(400, {"vibe": "comfort", "typesafe": True})
+        self.assertRefused(400, b'{"query":"caldo","typesafe":true,"typesafe":true}')
+        for bad in (None, False, 1, "true", [], {}):
+            self.assertRefused(400, {**body, "typesafe": bad})
+        self.assertEqual(self.post(body)[0].status, 200)
+        self.assertEqual(self.explorer.calls, [{"query": "caldo", "vibe": None, "typesafe": True}])
 
     def test_local_query_keeps_the_origin_gate(self):
         body = {"query": "brisket", "local": True}
@@ -298,6 +310,7 @@ class ExploreHTTPTest(unittest.TestCase):
     def test_guide_flags_and_counts(self):
         s = json.loads(self.request("GET", "/api/guide")[1])
         self.assertIs(s["explore"], True)
+        self.assertIs(s["typesafe"], True)
         counts = {it["id"]: it["menuCount"] for it in s["restaurants"]}
         self.assertEqual(counts, {"smokehouse": 2, "cafe": 0})
 
@@ -335,6 +348,7 @@ class ExplorerStartupTest(unittest.TestCase):
             app = server.App(str(root), ORIGIN, [ORIGIN])
         self.assertIsNone(app.explorer)
         self.assertIs(app.today()[0]["explore"], False)
+        self.assertIs(app.today()[0]["typesafe"], False)
 
 
 if __name__ == "__main__":

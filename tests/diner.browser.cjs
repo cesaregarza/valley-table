@@ -13,14 +13,17 @@ async function exercise(browser, phone) {
   page.setDefaultTimeout(8000);
   const errors = [], requests = [];
   let delay = false;
+  let liveGuide = null;
   page.on("pageerror", (err) => errors.push(err.message));
   await page.route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/api/guide" && liveGuide) return route.fulfill({ json: liveGuide });
     if (url.pathname === "/api/explore") {
       const body = request.postDataJSON();
       requests.push(body);
+      if (liveGuide) return route.fulfill({ json: { status: "ok", direct: [], related: [] } });
       if (!body.vibe && body.local !== true) return route.abort();
     }
     if (delay && url.pathname === "/api/search") await new Promise((resolve) => setTimeout(resolve, 250));
@@ -139,6 +142,7 @@ async function exercise(browser, phone) {
   assert.ok(await at("#list .dish-name").count());
 
   await go("?q=chicken%20burger&price=1");
+  assert.doesNotMatch(await at("#similar-text").innerText(), /OpenAI|TypeSafe/);
   await at("#similar-ask").click();
   await at("#similar-list .dish-name").first().waitFor();
   const ids = await at("#similar-list .entry > a").evaluateAll((rows) => rows.map((a) => a.dataset.id));
@@ -149,6 +153,25 @@ async function exercise(browser, phone) {
   }
   await back(at("#similar-list a.dish-name").first());
   assert.deepEqual(requests, [{ vibe: "date" }, { local: true, query: "chicken burger" }]);
+
+  // Simulate an older guide and one with both providers. Intercept every Explore POST.
+  for (const typesafe of [false, true]) {
+    liveGuide = { ...guide, explore: true };
+    if (typesafe) liveGuide.typesafe = true;
+    else delete liveGuide.typesafe;
+    const before = requests.length;
+    await go("?q=chicken%20burger");
+    const text = await at("#similar-text").innerText();
+    assert.ok(await at("#similar-text").isVisible());
+    assert.match(text, /OpenAI/);
+    assert.equal(text.includes("TypeSafe"), typesafe);
+    assert.equal(requests.length, before);
+    await at("#similar-ask").click();
+    await at("#similar-ask").waitFor({ state: "hidden" });
+    const body = { query: "chicken burger" };
+    if (typesafe) body.typesafe = true;
+    assert.deepEqual(requests.slice(before), [body]);
+  }
   assert.deepEqual(errors, []);
   await page.close();
   console.log((phone ? "Phone" : "Desktop") + " diner checks passed");
