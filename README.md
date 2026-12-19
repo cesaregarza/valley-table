@@ -284,7 +284,7 @@ visitor fields are attached. Dish names are sent as listed.
 
 Each title and method combination gets one independent [yes/no question](https://docs.typesafe.ai/primitives/noul)
 in the batch. English and Spanish equivalents and close substitutes count.
-Only a probability below 0.30 removes a suggestion. Identical labels share
+Only a probability below 0.40 removes a suggestion. Identical labels share
 that decision. The remaining checked dishes keep their original order. The
 list can be empty. Only decisions are cached, up to 128 batches for ten minutes
 each, keyed by a hash of the full request including the phrase and labels.
