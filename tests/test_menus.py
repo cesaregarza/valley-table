@@ -289,6 +289,20 @@ class MenuSearchTest(unittest.TestCase):
             self.assertNotIn("name-fried-wings", ids, q)
             self.assertNotIn("name-grilled-chicken", ids, q)
 
+    def test_distinctive_method_names_before_an_explicit_city(self):
+        for query, rid in (("Semper Fried in McAllen", "semper"),
+                           ("Kiri Kiri Korean Fried Chicken in McAllen, TX", "kiri"),
+                           ("Sr. Cruda Ceviche & Micheladas en McAllen, Texas", "cruda")):
+            data = self.route(query)
+            self.assertEqual(data["places"], [rid], query)
+            self.assertEqual((data["exact"], data["matches"]), ([], {}), query)
+            self.assertEqual(self.ids(query), [rid], query)
+        for query in ("Kiri Kiri Korean Fried Chicken in Pharr", "Kiri Kiri Korean Fried Chicken McAllen",
+                      "Kiri Fried in McAllen", "Sr. Cruda en McAllen", "Fried Wings in McAllen",
+                      "Grilled Chicken en McAllen TX"):
+            self.assertEqual(self.route(query)["places"], [], query)
+        self.assertIn("wing-barn", self.route("fried wings in McAllen")["matches"])
+
     def test_exact_full_title_with_a_stated_method(self):
         guide = server.Guide({"restaurants": [
             place("dumpling", "Dumpling Den", menus=[group("https://dumpling.example/menu", "restaurant", [
@@ -463,7 +477,8 @@ class MenuSearchTest(unittest.TestCase):
         self.assertIn("wide", data["ids"])
         wide = data["matches"]["wide"]
         self.assertEqual((wide["count"], len(wide["items"])), (5, 3))
-        self.assertEqual(set(data), {"query", "total", "ids", "matches"})
+        self.assertEqual(set(data), {"query", "total", "ids", "matches", "places", "exact"})
+        self.assertEqual((data["places"], data["exact"]), ([], []))
         self.assertNotIn("name", json.dumps(data))  # ids only, no full records
         resp, _ = self.get("/api/search?q=" + "x" * 201)
         self.assertEqual(resp.status, 400)
@@ -472,6 +487,20 @@ class MenuSearchTest(unittest.TestCase):
         self.assertEqual(self.route("")["total"], len(FIXTURE["restaurants"]))
         resp, _ = self.get("/api/search?q=wings")
         self.assertEqual(resp.getheader("Cache-Control"), "no-store")
+
+    def test_route_distinguishes_name_location_and_dish(self):
+        data = self.route("Wing Barn")
+        self.assertEqual(data["exact"], ["wing-barn"])
+        self.assertEqual(data["places"], ["wing-barn"])
+        self.assertEqual(data["matches"], {})
+        data = self.route("McAllen")
+        self.assertEqual(data["places"], data["ids"])
+        self.assertIn("wing-barn", data["places"])
+        self.assertEqual((data["exact"], data["matches"]), ([], {}))
+        data = self.route("wings in McAllen, TX")
+        self.assertEqual((data["exact"], data["places"]), ([], []))
+        self.assertIn("wing-barn", data["matches"])
+        self.assertEqual(data["ids"], self.ids("wings in McAllen, TX"))
 
     def test_missing_prices_stay_null(self):
         data = self.route("cheeseburger")
@@ -510,6 +539,127 @@ class MenuSearchTest(unittest.TestCase):
         self.assertEqual([m["kind"] for m in data["matches"]["wing-barn"]["items"]], ["menu"])
         data = self.route("onion rings")
         self.assertEqual(data["matches"]["wing-barn"]["items"][0]["kind"], "sample")
+
+
+class PlaceSearchTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        menu = group("https://example.com/menu", "restaurant", [
+            ("Fried Chicken Sandwich", 9, ["fried"]), ("Tacos de res", 4, []), ("Pizza", 7, []),
+        ])
+        cls.guide = server.Guide({"restaurants": [
+            place("north", "Al’s Café", brand="Taco House", street="10 N. 10th St.", menus=[menu]),
+            place("also-north", "Ten Diner", brand="Taco House", street="20 North 10th Street",
+                  city="Pharr", menus=[menu]),
+            place("south", "Ramen Café", street="20 S 10th St, Suite N", menus=[menu]),
+            place("west", "Texas Grill", street="11 W 10th St", city="San Juan", menus=[menu]),
+            place("avenue", "Street Kitchen", street="55 N 10th Ave", food="Tacos and pizza",
+                  menus=[group("https://example.com/other", "restaurant", [("Ramen", 12, [])])]),
+        ]}, ORIGIN)
+
+    def same_search(self, a, b):
+        left, right = self.guide.query_matches(a), self.guide.query_matches(b)
+        self.assertEqual(left.pop("query"), a)
+        self.assertEqual(right.pop("query"), b)
+        self.assertEqual(left, right)
+        return left
+
+    def test_exact_names_and_brands_do_not_claim_dishes(self):
+        for name in ("Al’s Café", "Al's Cafe", "als cafe"):
+            data = self.guide.query_matches(name)
+            self.assertEqual(data["exact"], ["north"])
+            self.assertEqual(data["places"], ["north"])
+            self.assertEqual(data["matches"], {})
+        data = self.guide.query_matches("Taco House")
+        self.assertEqual(set(data["exact"]), {"north", "also-north"})
+        self.assertEqual(data["places"], data["exact"])
+        self.assertEqual(data["matches"], {})
+        data = self.guide.query_matches("Taco House in Pharr TX")
+        self.assertEqual(data["places"], ["also-north"])
+        self.assertEqual((data["exact"], data["matches"]), ([], {}))
+
+    def test_incidental_substrings_cannot_qualify_an_unrelated_checked_menu(self):
+        guide = server.Guide({"restaurants": [
+            place("diner", "Divino Steak House", menus=[
+                group("https://example.com/steak", "restaurant", [("Ribeye", 24, [])])]),
+        ]}, ORIGIN)
+        for query in ("tea", "vino"):
+            data = guide.query_matches(query)
+            self.assertEqual((data["places"], data["matches"]), ([], {}))
+        self.assertEqual(guide.query_matches("Divino")["places"], ["diner"])
+
+    def test_address_tokens_distinguish_direction_and_suffix(self):
+        north = self.same_search("North 10th Street", "N. 10th St")
+        self.assertEqual(set(north["ids"]), {"north", "also-north"})
+        self.assertEqual(north["places"], north["ids"])
+        self.assertEqual(north["matches"], {})
+        self.assertEqual(self.same_search("W 10th St", "West 10th Street")["places"], ["west"])
+        self.assertEqual(self.same_search("N 10th Ave", "North 10th Avenue")["places"], ["avenue"])
+        dish = self.same_search("fried chicken on N 10th St", "fried chicken on North 10th Street")
+        self.assertEqual(set(dish["matches"]), {"north", "also-north"})
+        self.assertEqual(dish["places"], [])
+
+    def test_direction_before_a_highway_number(self):
+        guide = server.Guide({"restaurants": [
+            place("west", "West Diner", street="15 W Expy 83"),
+            place("east", "Other Diner", street="300 E Expressway 83"),
+            place("other", "Taco Stand", street="30 W Expressway 77"),
+        ]}, ORIGIN)
+        for direction, rid in (("West", "west"), ("East", "east")):
+            for query in (direction + " Expressway 83", direction[0] + " Expy 83"):
+                self.assertEqual(guide.query_matches(query)["ids"], [rid])
+
+    def test_street_words_in_a_name_do_not_override_the_city(self):
+        guide = server.Guide({"restaurants": [
+            place("named", "7th Avenue Café", city="Mission", street="10 E 8th St", brand="Al’s Market"),
+            place("other", "Other Café", city="Pharr", street="50 S 7th Ave"),
+        ]}, ORIGIN)
+        for query in ("7th Avenue Cafe in Mission", "7th Avenue Cafe Mission, TX", "Als Market Mission"):
+            data = guide.query_matches(query)
+            self.assertEqual(data["places"], ["named"])
+            self.assertEqual((data["exact"], data["matches"]), ([], {}))
+        self.assertNotIn("named", guide.query_matches("7th Avenue Cafe in Pharr")["ids"])
+        self.assertEqual(guide.query_matches("7th Avenue")["places"], ["other"])
+
+    def test_street_as_a_dish_word_survives_street_search(self):
+        guide = server.Guide({"restaurants": [
+            place("street", "Diner", street="100 Main St", menus=[group("https://example.com/main", "restaurant", [
+                ("Chicken Tacos", 5, ["grilled"]), ("Street Tacos", 6, ["grilled"]),
+            ])]),
+            place("other", "Corner", street="200 Main Street", food="Tacos"),
+        ]}, ORIGIN)
+        for query in ("street tacos", "grilled street tacos", "street tacos on Main Street",
+                      "grilled street tacos on Main St"):
+            data = guide.query_matches(query)
+            self.assertEqual(data["ids"], ["street"], query)
+            self.assertEqual([it["dish"] for it in data["matches"]["street"]["items"]], ["Street Tacos"], query)
+
+    def test_state_suffix_only_after_a_known_city(self):
+        for city in ("McAllen", "Pharr", "San Juan"):
+            for suffix in (", TX", " Texas"):
+                for query in (city, "tacos in " + city, "fried chicken " + city):
+                    data = self.same_search(query, query + suffix)
+                    self.assertTrue(data["ids"])
+                    self.assertEqual({self.guide.by_id[i]["city"] for i in data["ids"]}, {city})
+        self.assertEqual(self.guide.query_matches("Texas")["places"], ["west"])
+        self.assertEqual(self.guide.query_matches("tacos TX")["ids"], [])
+        self.assertEqual(self.guide.query_matches("tacos in Nowhere, Texas")["ids"], [])
+
+    def test_dishes_require_item_evidence_even_with_a_place_or_plural(self):
+        pizza = self.same_search("pizza", "pizzas")
+        self.assertIn("avenue", pizza["ids"])  # described, absent from the checked menu
+        self.assertNotIn("avenue", pizza["matches"])
+        self.assertEqual(pizza["places"], [])
+        for prefix in ("chicken ", "fried chicken "):
+            data = self.same_search(prefix + "sandwich", prefix + "sandwiches")
+            self.assertEqual(set(data["matches"]), {"north", "also-north", "south", "west"})
+            self.assertEqual(data["places"], [])
+        self.assertFalse(self.guide.query_matches("grilled chicken sandwiches")["ids"])
+        self.assertFalse(self.guide.query_matches("chicken pizzas")["ids"])
+        ramen = self.guide.query_matches("ramen in McAllen")
+        self.assertEqual(ramen["places"], [])
+        self.assertEqual(set(ramen["matches"]), {"avenue"})
+        self.assertEqual(self.guide.query_matches("tacos in McAllen")["places"], [])
 
 
 class VocabularyTest(unittest.TestCase):

@@ -8,6 +8,7 @@ import importlib.util
 import pathlib
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 SITE = pathlib.Path(__file__).resolve().parent.parent / "site"
@@ -72,20 +73,23 @@ class FakeEmbeddings:
     """Scores come from a table keyed by item text. Records every query it is sent."""
 
     def __init__(self, root, texts):
+        self._key = "fixture only"
         self.texts = list(texts)
         self.available = True
         self.table = {}
         self.error = None
         self.reply = None
         self.calls = []
+        self.positions = []
 
-    def nearest(self, query):
+    def nearest(self, query, positions):
         self.calls.append(query)
+        self.positions.append(positions)
         if self.error is not None:
             raise self.error
         if self.reply is not None:
             return self.reply
-        return [self.table.get(t, 0.0) for t in self.texts]
+        return [self.table.get(self.texts[i], 0.0) for i in positions]
 
 
 class Broken:
@@ -151,6 +155,8 @@ class DiscoveryTest(unittest.TestCase):
         self.assertEqual((out["related"], out["status"], self.fake.calls), ([], "local", []))
         out = self.ex.explore(query="something steamed")
         self.assertEqual(out["status"], "ok")
+        self.assertEqual(self.fake.positions, [[i for i, t in enumerate(self.fake.texts)
+                                                if t in ("Steamed Wings (steamed)", "Steamed Shrimp (steamed)")]])
         self.assertEqual(dishes(out["related"]), ["Steamed Shrimp", "Steamed Shrimp"])
         self.assertTrue(all("steamed" in e["item"]["methods"] for e in out["related"]))
         wing = next(e for e in out["related"] if e["id"] == "wing-a")
@@ -208,7 +214,7 @@ class DiscoveryTest(unittest.TestCase):
         out = self.ex.explore(query="crunchy")
         self.assertEqual((out, self.fake.calls), ({"direct": [], "related": [], "status": "ok"}, ["crunchy"]))
         self.fake.table = {"Large Pizza": 0.6, "Churros": 0.5, "Mac & Cheese": 0.46, "Pancakes": 0.44}
-        self.assertEqual(dishes(self.ex.explore(query="crunchy")["related"]), ["Large Pizza", "Churros", "Mac & Cheese"])
+        self.assertEqual(dishes(self.ex.explore(query="crispy")["related"]), ["Large Pizza", "Churros", "Mac & Cheese"])
 
     def test_no_match(self):
         out = self.ex.explore(query="zzqx")
@@ -243,9 +249,11 @@ class DiscoveryTest(unittest.TestCase):
         self.assertIn("Tres Leches", dishes(out["related"]))
         self.assertEqual(self.ex.explore(query="zzqx"), {"direct": [], "related": [], "status": "limited"})
         self.fake.error = None
-        for reply in ([0.5], [float("nan")] * len(self.fake.texts)):
-            self.fake.reply = reply
-            self.assertEqual(self.ex.explore(query="crunchy")["status"], "unavailable")
+        self.fake.reply = [0.5]
+        self.assertEqual(self.ex.explore(query="crunchy")["status"], "unavailable")
+        self.fake.reply = None
+        self.fake.table = {t: float("nan") for t in self.fake.texts}
+        self.assertEqual(self.ex.explore(query="crunchy")["status"], "unavailable")
 
     def test_local_flag_never_uses_a_ready_provider(self):
         self.fake.table = {t: 0.99 for t in self.fake.texts}
@@ -478,6 +486,157 @@ class ChickenBurgerTest(unittest.TestCase):
             self.ex.explore(query=q, local=True)
         self.assertEqual(self.ex._stems, before)
         self.assertNotIn("zorblaxian", self.ex._stems)
+
+
+class RankingTest(unittest.TestCase):
+    def setUp(self):
+        self.ex = explorer()
+        self.fake = self.ex.embeddings
+        self.fake.table = {"Fried Cheesecake (fried)": 0.9}
+
+    def test_repeat_skips_menu_scan_and_returns_new_items(self):
+        first = self.ex.explore(query="churros")
+        first["direct"][0]["item"]["dish"] = "edited"
+        first["related"][0]["item"]["methods"].clear()
+        with mock.patch.object(self.ex, "direct", side_effect=AssertionError("rescanned")):
+            again = self.ex.explore(query="  CHURROS  ")
+        self.assertEqual(self.fake.calls, ["churros"])
+        self.assertEqual(dishes(again["direct"]), ["Churros"])
+        self.assertEqual(again["related"][0]["item"]["methods"], ["fried"])
+        other = explorer(records=[r for r in RECORDS if r["id"] != "sweets"])
+        self.assertFalse(other.explore(query="churros")["direct"])
+        self.assertEqual(other.embeddings.calls, ["churros"])
+
+    def test_key_respects_both_parsers_and_provider_without_storing_words(self):
+        # Only the provider equates ß and ss. Only the parsers strip accents.
+        queries = ["maß", "mass", "zórblaxian", "zorblaxian"]
+        for q in queries * 2:
+            self.ex.explore(query=q)
+        self.assertEqual(self.fake.calls, queries)
+        cache = self.ex._rankings._cache
+        self.assertTrue(all(isinstance(k, bytes) and len(k) == 32 for k in cache))
+        for q in queries:
+            self.assertNotIn(q, repr(cache))
+
+    def test_expiry_is_fixed_and_oldest_entry_is_evicted(self):
+        with mock.patch.object(semantic, "CACHE_SIZE", 2), mock.patch.object(semantic, "_now") as clock:
+            clock.return_value = 0
+            self.ex.explore(query="churros")
+            clock.return_value = semantic.CACHE_TTL - 1
+            self.ex.explore(query="churros")
+            clock.return_value = semantic.CACHE_TTL
+            for q in ("churros", "crispy", "crunchy", "churros"):
+                self.ex.explore(query=q)
+            self.assertEqual(len(self.ex._rankings._cache), 2)
+        self.assertEqual(self.fake.calls, ["churros", "churros", "crispy", "crunchy", "churros"])
+
+    def test_screen_failure_retries_then_reuses_success_only_with_consent(self):
+        with mock.patch.object(semantic, "read_key", return_value="fixture"):
+            self.ex.jev = semantic.Jev(self.fake)
+        with mock.patch.object(semantic, "_JEV_GATE", semantic.Gate()), \
+                mock.patch.object(semantic, "_jev_decisions", side_effect=[semantic.Unavailable(), (False,)]) as ask:
+            first = self.ex.explore(query="churros", typesafe=True)
+            self.assertEqual(dishes(first["related"]), ["Fried Cheesecake"])
+            for _ in range(2):
+                self.assertEqual(self.ex.explore(query="churros", typesafe=True)["related"], [])
+            self.assertEqual(self.fake.calls, ["churros"])
+            self.assertEqual(self.ex.explore(query="churros"), first)
+            self.assertEqual(self.fake.calls, ["churros", "churros"])
+            self.assertEqual(ask.call_count, 2)
+
+    def test_concurrent_hits_and_fallback_report_only_aggregate_numbers(self):
+        query = "zorblaxian"
+        with mock.patch.object(sys, "stderr") as log:
+            self.fake.error = RuntimeError("provider detail")
+            self.assertEqual(self.ex.explore(query=query)["status"], "unavailable")
+            self.fake.error = None
+            live = self.ex.explore(query=query)
+            self.assertEqual(live["status"], "ok")
+            for args in ({"query": query, "local": True}, {"query": "sin pollo"}, {"query": "quiet patio"},
+                         {"vibe": "comfort"}):
+                self.assertEqual(self.ex.explore(**args)["status"], "local")
+            log.write.assert_not_called()
+            repeats = discovery.REPORT_EVERY - 2
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(pool.map(lambda _: self.ex.explore(query=query), range(repeats)))
+            self.assertEqual(results, [live] * repeats)
+            self.assertEqual(self.fake.calls, [query, query])
+            log.write.assert_called_once()
+            self.assertRegex(log.write.call_args.args[0],
+                             rf"\Asimilar dishes ranking_hits={repeats} hit_ms=\d+\.\d ranking_misses=2 miss_ms=\d+\.\d\n\Z")
+
+    def test_log_failure_leaves_the_reply_alone(self):
+        with mock.patch.object(discovery, "REPORT_EVERY", 1), mock.patch.object(sys, "stderr") as log:
+            log.write.side_effect = OSError()
+            self.assertEqual(self.ex.explore(query="churros")["status"], "ok")
+            log.write.assert_called_once()
+
+
+class ScreenTest(unittest.TestCase):
+    def setUp(self):
+        self.ex = explorer()
+        self.screen = self.ex.jev = mock.Mock(available=True)
+        self.screen.rejected.return_value = set()
+
+    def test_only_related_titles_and_methods_in_shortlist_order(self):
+        self.ex = explorer(records=sandwich_records())
+        self.ex.jev = self.screen
+        self.ex.embeddings.table = {t: 0.6 for t in self.ex.embeddings.texts}
+        for query in ("chicken burger", "hamburguesa de pollo"):
+            baseline = self.ex.explore(query=query)
+            self.screen.rejected.return_value = {("Grilled Chicken Sandwich", ("grilled",))}
+            out = self.ex.explore(query=query, typesafe=True)
+            self.assertEqual(dishes(out["direct"]), ["Chicken Burger"])
+            expected = [row for row in baseline["related"] if row["item"]["dish"] != "Grilled Chicken Sandwich"]
+            self.assertEqual(out, {**baseline, "related": expected})
+            self.screen.rejected.assert_called_with(query, [
+                ("Fried Chicken Sandwich", ("fried",)), ("Grilled Chicken Sandwich", ("grilled",)),
+                ("Chicken Sandwich", ()),
+            ])
+        self.screen.rejected.return_value = set()
+        out = self.ex.explore(query="hamburguesa de pollo a la parrilla", typesafe=True)
+        self.assertEqual(dishes(out["related"]), ["Grilled Chicken Sandwich"])
+        self.assertEqual(self.screen.rejected.call_args.args[1], [("Grilled Chicken Sandwich", ("grilled",))])
+
+    def test_duplicates_share_a_no_and_zero_suggestions_is_valid(self):
+        self.ex.embeddings.table = {"Steamed Shrimp (steamed)": 0.99}
+        query = "something steamed"
+        self.assertEqual(dishes(self.ex.explore(query=query)["related"]), ["Steamed Shrimp"] * 2)
+        label = ("Steamed Shrimp", ("steamed",))
+        self.screen.rejected.return_value = {label}
+        self.assertEqual(self.ex.explore(query=query, typesafe=True), {"direct": [], "related": [], "status": "ok"})
+        self.screen.rejected.assert_called_once_with(query, [label])
+
+    def test_exact_alias_is_not_screened(self):
+        self.ex.embeddings.table = {"French Onion Soup": 0.9}
+        query = "aros de cebolla"
+        self.screen.rejected.return_value = {("French Onion Soup", ())}
+        self.assertEqual(dishes(self.ex.explore(query=query, typesafe=True)["related"]), ["Onion Rings"])
+        self.screen.rejected.assert_called_once_with(query, [("French Onion Soup", ())])
+
+    def test_no_screen_without_consent_or_successful_nonempty_live_shortlist(self):
+        self.ex.embeddings.table = {"Churros": 0.9}
+        self.assertTrue(self.ex.explore(query="crunchy")["related"])
+        for args in ({"query": "crunchy", "local": True}, {"vibe": "comfort"}, {"query": ""},
+                     {"query": "sin pollo"}, {"query": "gluten free"}, {"query": "grilled shrimp"}):
+            self.ex.explore(**args, typesafe=True)
+        self.screen.available = False
+        self.assertTrue(self.ex.explore(query="crunchy", typesafe=True)["related"])
+        self.screen.available = True
+        self.ex.embeddings.table = {}
+        self.assertEqual(self.ex.explore(query="crispy", typesafe=True)["related"], [])
+        for error in (semantic.Limited(), semantic.Unavailable()):
+            self.ex.embeddings.error = error
+            self.ex.explore(query="crisp", typesafe=True)
+        self.screen.rejected.assert_not_called()
+
+    def test_failure_keeps_the_original_live_ranking(self):
+        self.ex.embeddings.table = {"French Onion Soup": 0.9}
+        query = "aros de cebolla"
+        baseline = self.ex.explore(query=query)
+        for error in (semantic.Limited(), semantic.Unavailable(), ValueError("upstream detail")):
+            self.screen.rejected.side_effect = error
+            self.assertEqual(self.ex.explore(query=query, typesafe=True), baseline)
 
 
 class DonasTest(unittest.TestCase):

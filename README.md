@@ -2,8 +2,8 @@
 
 Valley Table is a guide to restaurants in McAllen and the Texas Rio Grande
 Valley. This repository holds the web service, its tests, the offline menu
-importer and the offline Explore index builder. All of it uses only the Python
-3.13 standard library and has no third-party dependencies.
+importer and the offline Explore index builder. The service and offline tools
+use only the Python 3.13 standard library. The site uses plain JavaScript.
 
 The guide data in `site/data.json` is a reviewed snapshot. It changes only
 through a pull request, and the server never edits it.
@@ -26,12 +26,13 @@ may call `/mcp` from a browser and defaults to `PUBLIC_URL`. Explore accepts
 requests only from pages on the `PUBLIC_URL` origin. For local testing set both
 to `http://127.0.0.1:8080`.
 
-A third variable, `VALLEY_TABLE_OPENAI_KEY_FILE`, turns on live Explore phrases.
-See [Explore](#explore). Without it the site works fully, and Explore matches
-phrases locally against the guide's menus instead.
+`VALLEY_TABLE_OPENAI_KEY_FILE` turns on live Explore phrases with a valid index.
+`VALLEY_TABLE_TYPESAFE_KEY_FILE` can additionally enable a relevance check of
+the suggestions. Without either key the site works fully, and [Explore](#explore)
+matches phrases locally against the guide's menus.
 
 At startup the server reads every file it serves from a fixed allowlist, plus
-the Explore index `site/menu.idx` and the key file when they are configured.
+the Explore index `site/menu.idx` and the configured key files.
 After that it reads no files. Its only outbound network use is a live Explore
 phrase, described below. Ordinary search, local phrases, mood buttons, place
 pages and MCP never leave the server.
@@ -57,13 +58,22 @@ dish there: `from` is `menu` for a checked item, with its `dish`, `price` and
 `anchor`, `sample` for an earlier sample, with its `dish` and `price`, or `note`
 when the row's own `food` line names it. The top-level `food` list is the
 selector's tree, `limits` holds the upper bounds of the first three price
-tiers, and the `explore` flag says whether live Explore phrases are on.
+tiers, and the `explore` flag says whether live Explore phrases are on. The
+`typesafe` flag says whether the optional relevance check is also available.
 
-The search page sends its query to `/api/search`, which uses the same matcher as
-the MCP `search_restaurants` tool without filters or paging. The restaurant ids
-it returns are the same as before. A method word such as fried, grilled or a la
-parrilla matches only items whose source states that method for the main food
-of the dish. Ordinary search is exact and local: it never calls a provider.
+The search page sends ordinary queries to `/api/search`, which uses the same
+matcher as the MCP `search_restaurants` tool without filters or paging. It
+recognizes common street abbreviations such as N 10th St for North 10th
+Street, TX or Texas after a known city, and plurals such as pizzas and
+sandwiches. A method word such as fried, grilled or a la parrilla matches
+only items whose source states that method for the main food of the dish.
+Ordinary search stays local and never calls a provider.
+
+The reply keeps `ids` in guide order and `matches` for menu evidence. Two
+additional arrays of ids let the page distinguish how a place matched.
+`places` covers searches satisfied by a name, brand, city or address.
+`exact` identifies full restaurant or brand names. The page can also read an
+older reply without these fields.
 
 ## Evidence and source links
 
@@ -134,6 +144,17 @@ address with a query string, and Back returns to the start page.
 - **Counts.** The number beside a choice is how many restaurants the list would
   hold with that choice and the picks in every other control. Locations of one
   brand count as one restaurant. A choice that would show nothing is dimmed.
+- **With a checked menu.** For a place search or when browsing, any checked
+  item at the location counts. A dish search requires a matching checked item.
+  Earlier samples never qualify.
+- **Search order.** Exact names appear first, then matching checked items.
+  The guide's order breaks ties. Choosing a price or alphabetical sort takes
+  precedence over both.
+- **Search suggestions.** A budget like "tacos under $10" or "$$" offers a
+  price filter. A mood like "date night" offers the corresponding mood button
+  when ordinary search has no results. "Near me" offers a city picker and
+  "open now" points to listed hours. The guide uses no device location and
+  cannot confirm current availability.
 - **The list** grows by a fixed step with a "Show more" button and says how
   many it shows. At its end it offers each pick to drop, with the size of the
   wider list.
@@ -150,21 +171,27 @@ rules for which restaurants fit the picks and for every count are in
 The list's address holds the picks: `q` for the search, `food` and `price` as
 comma-separated lists (price tiers count from 1), `menus=1`, `sort`, or `mood`
 alone. `/?show=all` is the whole list. The start page keeps its address bare.
+Back restores the number of rows shown, expanded branches, scroll position
+and selected link once the results arrive. When the link came from Similar
+dishes, the page keeps the returned suggestions in the history entry so
+Back can restore them without another Explore request.
 
 ## Explore
 
-Explore looks across every checked menu item in the guide, apart from the picks
-on the page. The page reaches it two ways.
+Explore looks across every checked menu item in the guide. The page reaches
+it two ways.
 
 - **Similar dishes**, a panel under the results of a search. Nothing happens
   until the visitor presses its button. When live phrases are on, the press
   sends the phrase for a live ranking, as described under
   [Privacy and provider behavior](#privacy-and-provider-behavior). When they
   are off, the words are matched against menus in the guide and nothing leaves
-  the server. The page shows no notice either way.
+  the server. The page applies the current food and price picks to the
+  restaurants in the returned suggestions, including when a pick changes.
+  Price uses the estimated meal per person. A dish can cost more or less.
 - **A mood button**: Comfort food, For sharing, Sweet tooth, Date night or
   Brunch. Moods match dish names against fixed food lists on the server and
-  never call OpenAI. A mood is a list of its own, so choosing one clears the
+  never call either provider. A mood is a list of its own, so choosing one clears the
   other picks, and a search or a pick made while a mood is shown leaves the
   mood.
 
@@ -173,9 +200,13 @@ safety. The panel says so when it finds nothing.
 
 The page posts one of these to `/api/explore` as `application/json`:
 
-- `{"query": "…"}`, 1 to 120 characters, when live phrases are on.
+- `{"query": "…"}`, 1 to 120 characters, for live embeddings alone.
+- `{"query": "…", "typesafe": true}` for live embeddings with the additional
+  check. Only pages that disclose both providers send this flag. A missing
+  flag, including a request from an older page, keeps the check off.
 - `{"query": "…", "local": true}` when they are off. The server then ranks
-  locally and never calls OpenAI. Only the JSON literal `true` is accepted.
+  locally and never calls either provider. Both flags accept only the JSON
+  literal `true`, and they cannot be combined.
 - `{"vibe": "comfort"}`, or `share`, `sweet`, `date` or `brunch`.
 
 The reply is `{"direct": [...], "related": [...], "status": "..."}`. Each
@@ -189,7 +220,8 @@ search, including the anchor. The page looks up each place by id in the
 - **Related suggestions** are ranked from checked dish names and their stated
   cooking methods only. Foods, food families, cooking methods and moods named
   in the phrase first narrow the candidates, and a named method must be stated
-  for that dish.
+  for that dish. Live ranking computes cosine similarity once per distinct
+  eligible vector. Each matching menu position keeps its own place and price.
 - A chicken burger ("hamburguesa de pollo") also relates to chicken sandwiches,
   in related only and under the same methods and other foods: "grilled chicken
   burger" can suggest a grilled chicken sandwich, never a fried one. A plain
@@ -207,7 +239,8 @@ whole phrase comes first, then dishes whose main food holds the phrase's
 words, then dishes holding them anywhere in the name. It is word matching, not
 translation, so a phrase in other words may find nothing.
 
-Status `ok` means a live ranking ran. `local` means nothing left the server.
+Status `ok` means the server computed or reused a live ranking. `local` means
+nothing left the server.
 `limited` means the live call was over quota, and `unavailable` means live
 ranking is off and nothing local was found, or the provider call failed. After
 a failed or limited live call, related holds the local ranking. Direct matches
@@ -220,39 +253,83 @@ ambience, service, price level, amenities, or whether a dish suits a diet or an
 allergy. Date night, for example, means dishes such as steak, seafood or pasta,
 not a quiet room. Explore refuses a phrase that excludes something or asks
 about a diet, allergy or safety, such as "no pork", "sin pollo", vegan or
-gluten free: it gets no direct and no related list and is never sent to
-OpenAI, so the guide never seems to certify what a dish lacks. A phrase only
+gluten free. It gets no direct or related list and never reaches either
+provider, so the guide never seems to certify what a dish lacks. A phrase only
 about the place, or one too vague to rank, gets no related list. Check dietary
 needs with the restaurant.
 
 ### Privacy and provider behavior
 
-Nothing is sent to OpenAI until a visitor asks for similar dishes while live
-phrases are on. Local phrases, refused phrases and moods are never sent. The
-phrase is the visitor's search, so it is in the page address like any search.
+The text above the Similar dishes button names the enabled providers.
+Nothing goes to them until the visitor presses it. Local phrases, refused
+phrases and moods are never sent. The phrase is the visitor's search, so
+it is in the page address like any search.
 It reaches `/api/explore` in the POST body, and request logs record only the
-method, the path without its query string and the status. The server normalizes the phrase (Unicode NFKC, case folded, spaces
-collapsed) and sends that text alone to the OpenAI embeddings API
+method, the path without its query string and the status. When a fresh
+embedding is needed, the server normalizes the phrase (Unicode NFKC, case
+folded, spaces collapsed) and sends that text alone to the OpenAI embeddings API
 (`text-embedding-3-small`, 256 dimensions), with no visitor address, cookie or
-other request detail. The result vector is kept in process memory, keyed by a
-hash of the normalized phrase, and reused for the same phrase for ten minutes.
-At most 128 vectors are kept. An expired entry is dropped only when its phrase
-comes again or newer entries push it out, so it can stay in memory until then
-or until the process restarts. A phrase repeated after ten minutes, after
-being pushed out, or while its first call is still running is sent again.
-Nothing is written to disk. OpenAI handles what it receives under its API
-terms.
+other request detail. The server caches the result vector under a hash of
+the normalized phrase. Concurrent misses can send the same phrase twice.
+OpenAI handles what it receives under its API terms.
 
-Each request has an eight second limit, no retries and no redirects. Errors are
-reported to the page only as `unavailable` or `limited` and never carry the
-phrase, the key or provider text.
+The server waits up to eight seconds for the embedding. A successful live
+ranking can then use one optional request to [TypeSafe System One](https://docs.typesafe.ai/api/system-one).
+Jev receives the same normalized phrase and up to 12 distinct checked dish
+titles with their stated methods. Direct matches and whole-title matches,
+including aliases, stay out of this check. No restaurant, price, source or
+visitor fields are attached. Dish names are sent as listed.
+
+Each title and method combination gets one independent [yes/no question](https://docs.typesafe.ai/primitives/noul)
+in the batch. English and Spanish equivalents and close substitutes count.
+Only a probability below 0.40 removes a suggestion. Identical labels share
+that decision. The remaining checked dishes keep their original order. The
+list can be empty. The server caches only complete batches of decisions under
+a hash of the full request including the phrase and labels.
+
+The server waits at most 1.25 seconds for Jev. A timeout, missing or malformed
+answer, concurrent request for the same batch, exhausted quota or provider
+failure leaves the original live ranking and `ok` status intact. Neither
+provider gets retries or redirects. Logs and replies omit keys and provider
+responses. Request logs omit the search phrase.
+
+Each provider call opens and closes its own HTTPS connection. Both providers
+reuse Python's default TLS context from first use until the process exits.
+Certificate and hostname checks stay enabled. Restart the process after a
+change to the system trust store.
+
+### Repeated searches and timing
+
+For a successful live ranking, the server remembers the ordered menu entries
+before the Jev check. The cache key hashes the words used by local search,
+the normalized provider text and the TypeSafe flag together. A hit skips the
+menu scan and embedding step. Each request still gets a fresh reply and only
+an opted-in request can use Jev. A failed check can run again on the next
+request. An embedding failure never caches a fallback ranking.
+
+Vectors, rankings and decisions each have a separate 128-entry cache in
+process memory. Each entry is reusable for ten minutes from insertion.
+It can leave sooner if newer entries push it out. Expired entries stay in
+memory until looked up, evicted or the process stops. These caches retain
+no search text and write nothing to disk. Rankings belong to the bundled menu
+and survive updates to hours alone.
+
+Every 20 completed live ranking attempts, the server logs counts and total
+elapsed milliseconds separately for ranking hits and misses, then resets
+the counters. Time includes provider waits. Misses include failed or limited
+embedding calls. Local searches, refusals, moods and phrases with no eligible
+items are excluded. The summary contains no queries, hashes, dishes, visitor
+identifiers or provider data.
 
 ### Quota
 
-Live calls are capped per server process: two at a time, ten per rolling
-minute and 300 per rolling day. A call counts when it starts, so failed calls
-count too. A call over any cap is refused at once with status `limited`. Moods,
-local phrases and repeated phrases served from memory use no quota.
+Each provider has a separate budget per server process of two simultaneous
+calls, ten per rolling minute and 300 per rolling day. A call counts when it
+starts, so failed calls count too. A stalled call holds its slot until it
+ends. Exceeding the embedding budget gives `limited`. Exceeding the Jev budget
+skips that check. Moods and local phrases use no quota. A hit in a provider's
+own cache uses none of its quota. A ranking hit skips the embedding call but
+can still use Jev quota if that check is enabled and its decisions are absent.
 
 ### Key handling
 
@@ -264,6 +341,11 @@ index leaves live phrases off while the rest of the site, local phrases and mood
 included, keeps working. Keep the key out of the repository, the image, the server's
 environment and every page. The offline index build uses its own key, as
 described in `research/README.md`.
+
+For Jev, mount a separate TypeSafe key dedicated to Valley Table under the
+same restrictions. Set `VALLEY_TABLE_TYPESAFE_KEY_FILE` to its absolute path.
+An absent, unreadable or malformed file disables the check, as does a key
+identical to the embedding key. Embeddings continue to work without Jev.
 
 ### The index
 
@@ -302,8 +384,7 @@ The fonts are served from this origin as `/geist.woff2` and
 `/geist-mono.woff2`. The Content Security Policy allows scripts, styles, fonts
 and connections from the same origin only, with no inline code and no framing,
 so the pages load nothing from third parties. The browser talks only to this
-server. The one provider call, for a live Explore phrase, is made by the
-server.
+server. The server makes all provider calls for live Explore phrases.
 
 ## MCP
 
@@ -328,6 +409,15 @@ The tests need no key. The second command tests the list rules in
 `main`. When
 `site/menu.idx` is present it also checks, offline and without a key, that the
 index matches the current `site/data.json`.
+
+For the optional browser checks, run the local server with
+`PUBLIC_URL=http://127.0.0.1:8080` and neither provider key configured.
+In an environment with Playwright and Chromium available, run
+`node tests/diner.browser.cjs 8080`. Set `CHROMIUM` to the executable path
+to use a system installation. These phone and desktop checks exercise
+keyboard selection, filters, delayed searches on Back and the opt-in
+Explore controls. The browser allows only loopback requests, simulates both
+provider disclosures and intercepts the live Explore requests.
 
 ## Offline tools
 

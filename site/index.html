@@ -75,8 +75,9 @@
       </div>
       <div class="moods mood-bar" id="mood-bar" role="group" aria-label="Moods" hidden></div>
 
-      <h2 id="list-title" aria-live="polite">Loading…</h2>
+      <h2 id="list-title" tabindex="-1" aria-live="polite">Loading…</h2>
       <p class="list-sub" id="list-sub" hidden></p>
+      <div class="notice" id="search-help" hidden></div>
 
       <div class="list-tools" id="list-tools">
         <span class="position" id="position"></span>
@@ -122,7 +123,7 @@
           <p class="label">Similar dishes</p>
           <h2 id="similar-title" aria-live="polite"></h2>
           <p class="similar-text" id="similar-text"></p>
-          <button type="button" class="primary" id="similar-ask" data-act="similar">Find similar dishes</button>
+          <button type="button" class="primary" id="similar-ask" data-act="similar" aria-describedby="similar-text">Find similar dishes</button>
           <p class="similar-note" id="similar-note" hidden>Looking through checked menus…</p>
           <div class="moods" id="similar-moods" role="group" aria-label="Moods" hidden></div>
         </div>
