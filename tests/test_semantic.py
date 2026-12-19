@@ -309,10 +309,20 @@ class EmbeddingsTests(ProviderCase):
         emb.nearest("comfort food")
         self.assertEqual(len(self.provider.calls), 2)
 
+    def test_only_distinct_requested_vectors_are_scored(self):
+        emb = self.make()
+        self.assertEqual(emb.nearest("comfort food", []), [])
+        self.assertFalse(self.provider.calls)
+        all_scores = emb.nearest("comfort food")
+        self.assertEqual(emb.nearest("comfort food", [1, 2, 1]), [all_scores[i] for i in (1, 2, 1)])
+        with mock.patch.object(semantic, "sum", wraps=sum, create=True) as dot:
+            self.assertEqual(emb.nearest("comfort food", [2, 0, 2]), [all_scores[0]] * 3)
+            self.assertEqual(dot.call_count, 1)
+
     def test_cache_is_bounded(self):
         emb = self.make()
         for i in range(semantic.CACHE_SIZE + 50):
-            emb._store(b"%d" % i, [0.0])
+            emb.store(b"%d" % i, [0.0])
         self.assertEqual(len(emb._cache), semantic.CACHE_SIZE)
 
     def test_minute_quota_counts_failures(self):
@@ -488,6 +498,27 @@ class JevTests(ProviderCase):
     def reply(**scores):
         answers = {name: {"type": "noul", "noul": score} for name, score in scores.items()}
         return json.dumps({"model": "jev-1.14.0", "answers": answers}).encode()
+
+    def test_fresh_connections_share_the_default_tls_context_after_setup_recovers(self):
+        semantic._tls_context.cache_clear()
+        self.addCleanup(semantic._tls_context.cache_clear)
+        with mock.patch.object(ssl, "create_default_context", side_effect=ssl.SSLError()):
+            with self.assertRaises(semantic.Unavailable):
+                semantic.request_embeddings(KEY + "a", ["sandwich"], timeout=3)
+        self.assertFalse(self.provider.calls)
+
+        with mock.patch.object(ssl, "create_default_context", wraps=ssl.create_default_context) as create:
+            semantic.request_embeddings(KEY + "a", ["sandwich"], timeout=3)
+            self.provider.answer = lambda _: (200, self.reply(d1=0.9), {})
+            self.assertEqual(self.jev.rejected("sandwich", self.LABELS[:1]), set())
+            create.assert_called_once_with()
+        embedding, screen = self.provider.calls
+        self.assertEqual((embedding["host"], screen["host"]), ("api.openai.com", "api.typesafe.ai"))
+        self.assertNotEqual(embedding["headers"]["Authorization"], screen["headers"]["Authorization"])
+        self.assertTrue(embedding["closed"] and screen["closed"])
+        self.assertIs(embedding["context"], screen["context"])
+        self.assertEqual(screen["context"].verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(screen["context"].check_hostname)
 
     def test_one_bounded_post_only_checked_data_and_fixed_questions(self):
         self.provider.answer = lambda _: (200, self.reply(d2=0.40, d1=0.39), {})
