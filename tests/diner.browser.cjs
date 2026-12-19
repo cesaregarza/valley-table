@@ -247,9 +247,117 @@ async function exercise(browser, phone) {
     if (typesafe) body.typesafe = true;
     assert.deepEqual(requests.slice(before), [body]);
   }
+  liveGuide = null;
+  await exerciseNearby(page, go, settle);
+
+  // A location can move between releases even when its public ID stays the same.
+  liveGuide = { ...guide, restaurants: guide.restaurants.map((r) =>
+    r.id === "V74f64ce9a0" ? { ...r, street: "Moved" } : r) };
+  await go("?q=Taco%20Palenque");
+  await at("#around-here").click();
+  await page.evaluate(() => window.fixes[0].ok(window.positionAtMall()));
+  assert.match(await at("#nearby-status").textContent(), /385 of 546/);
+  assert.equal(await at('#list [data-id="V74f64ce9a0"]').count(), 0);
+  assert.equal(await at('#list [data-key="b:Taco Palenque"] > a').getAttribute("data-id"), "V207defc5fd");
   assert.deepEqual(errors, []);
   await page.close();
   console.log((phone ? "Phone" : "Desktop") + " diner checks passed");
+}
+
+async function exerciseNearby(page, go, settle) {
+  const at = (selector) => page.locator(selector);
+  const locate = at("#around-here"), radius = at("#radius"), clear = at("#nearby-clear");
+  const mall = { latitude: 26.184475, longitude: -98.236295, accuracy: 15 };
+  // Use Chromium's location API first, so a restrictive response header would fail this check.
+  await page.context().setGeolocation(mall);
+  await page.context().grantPermissions(["geolocation"], { origin });
+  await go();
+  assert.ok(await radius.isHidden());
+  await locate.press("Enter");
+  await radius.waitFor();
+  assert.equal(await radius.inputValue(), "5");
+  assert.equal(await at("#sort").inputValue(), "nearest");
+  assert.match(await at("#nearby-status").textContent(), /straight-line.*386 of 546/);
+  assert.equal(await at("#list > li > a .distance").first().textContent(), "<0.1 mi");
+  assert.equal(new URL(page.url()).search, "?show=all");
+  await clear.click();
+  assert.equal(await at(".distance").count(), 0);
+
+  // Now control timing, cancellation and browser failures. Each navigation starts with zero calls.
+  await page.addInitScript((coords) => {
+    window.fixes = [];
+    window.positionAtMall = () => ({ coords, timestamp: Date.now() });
+    Object.defineProperty(navigator, "geolocation", { value: {
+      getCurrentPosition(ok, fail, options) { window.fixes.push({ ok, fail, options }); },
+      watchPosition() { throw new Error("unexpected tracking"); },
+    } });
+  }, mall);
+  const calls = () => page.evaluate(() => window.fixes.length);
+  const succeed = (i = 0) => page.evaluate((i) => window.fixes[i].ok(window.positionAtMall()), i);
+  await go("?district=palms-crossing");
+  assert.equal(await calls(), 0);
+  await locate.click();
+  assert.equal(await clear.innerText(), "Cancel");
+  await clear.click();
+  await locate.click();
+  await succeed(0);
+  assert.ok(await radius.isHidden());
+  await succeed(1);
+  assert.equal(await at("#list > li").count(), 0);
+  assert.match(await at("#list-sub").innerText(), /turn off/i);
+  await at('#widen [data-drop="nearby"]').click();
+  assert.equal(await at("#list > li").count(), 6);
+  assert.equal(await at("#side .district select").inputValue(), "palms-crossing");
+  for (const [code, message] of [[1, /denied/], [2, /unavailable/], [3, /timed out/]]) {
+    await locate.click();
+    await page.evaluate((code) => window.fixes.at(-1).fail({ code }), code);
+    assert.match(await at("#nearby-status").textContent(), message);
+    assert.equal(await at("#list > li").count(), 6);
+    assert.ok(await radius.isHidden());
+  }
+
+  await go("?q=Taco%20Palenque");
+  const requests = [];
+  page.on("request", (request) => {
+    // Chromium may finish fetching the favicon after the guide is ready.
+    if (request.method() === "GET" && request.url() === origin + "/favicon.svg") return;
+    requests.push([request.url(), request.postData()]);
+  });
+  await locate.click();
+  await succeed();
+  const chain = at('#list [data-key="b:Taco Palenque"]');
+  const members = () => chain.locator(".branch-link").evaluateAll((rows) => rows.map((a) => a.dataset.id));
+  // Palenque Grill has a dish match at the same civic point. The exact name wins this tie.
+  assert.equal(await at("#list .entry > a").first().getAttribute("data-id"), "V74f64ce9a0");
+  assert.equal(await chain.locator(":scope > a").getAttribute("data-id"), "V74f64ce9a0");
+  assert.deepEqual(await members(), ["V74f64ce9a0", "V207defc5fd", "V65e7748d4b", "V4cff7f6c5c"]);
+  assert.match(await chain.locator(".branch-facts .distance").last().textContent(), /estimated site/);
+  await radius.selectOption("1");
+  assert.deepEqual(await members(), ["V74f64ce9a0", "V207defc5fd"]);
+  await radius.selectOption("10");
+  assert.equal((await members()).length, 6);
+  await at("#sort").selectOption("price");
+  assert.equal(await chain.locator(":scope > a").getAttribute("data-id"), "V74f64ce9a0");
+  await at("#sort").selectOption("nearest");
+  assert.equal(await calls(), 1);
+  assert.equal(new URL(page.url()).search, "?q=Taco%20Palenque&sort=price");
+  assert.deepEqual(await page.evaluate(() => [history.state, localStorage.length, sessionStorage.length]), [null, 0, 0]);
+  assert.deepEqual(requests, []);
+  await page.reload();
+  await settle();
+  assert.ok(await radius.isHidden());
+  assert.equal(await calls(), 0);
+  assert.equal(await at("#sort").inputValue(), "price");
+  await go("?q=tacos%20near%20me&price=2&menus=1");
+  assert.equal(await calls(), 0);
+  await locate.click();
+  await succeed();
+  await settle();
+  assert.equal(new URL(page.url()).search, "?q=tacos&price=2&menus=1");
+  assert.ok(await at("#list .distance").count());
+  await clear.click();
+  assert.equal(new URL(page.url()).search, "?q=tacos&price=2&menus=1");
+  assert.equal(await at(".distance").count(), 0);
 }
 
 async function main() {
