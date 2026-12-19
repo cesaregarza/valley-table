@@ -135,6 +135,20 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(resp.getheader("X-Content-Type-Options"), "nosniff")
         self.assertNotIn("Python", resp.getheader("Server"))
 
+    def test_only_the_guide_document_can_request_location(self):
+        restricted = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+        guide = restricted.replace("geolocation=()", "geolocation=(self)")
+        resp, _ = self.request("GET", "/?district=la-plaza")
+        self.assertEqual(resp.getheader("Permissions-Policy"), guide)
+        cached, _ = self.request("GET", "/", headers={"If-None-Match": resp.getheader("ETag")})
+        self.assertEqual(cached.status, 304)
+        self.assertEqual(cached.getheader("Permissions-Policy"), guide)
+        for path in ("/place/taco-uno", "/api/guide", "/app.js", "/missing"):
+            other, _ = self.request("GET", path)
+            self.assertEqual(other.getheader("Permissions-Policy"), restricted, path)
+        error, _ = self.request("POST", "/")
+        self.assertEqual(error.getheader("Permissions-Policy"), restricted)
+
     def test_place_deep_link(self):
         resp, data = self.request("GET", "/place/taco-uno")
         self.assertEqual(resp.status, 200)

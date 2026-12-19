@@ -313,3 +313,54 @@ approximate tier, the sample review across cities, the review of every disputed
 match and the coverage report are delivered by the operator outside the
 repository. The county boxes and the short postal alias table are deliberately
 conservative and should be checked against the real run.
+
+## Around here
+
+The December 19 replay of the December 18, 2026 review supplies 386 eligible
+positions for the 546-branch guide. The browser uses only the reviewed export,
+joined by ID to the original street and city in the address snapshot. The
+runtime rechecks all three fields against each guide row before use. A move,
+unit change or unrecognized ID leaves the branch in ordinary browsing only
+until another review. Eight named-district members have no eligible point.
+
+### Reading a point
+
+Each row in `reviewedPoints()` in `site/list.js` holds ID, street, city, WGS84
+latitude and longitude in degrees, the source key below, and source-specific
+provenance. All checks used the December 18 edition of the filtered extract
+with SHA-256 `42582f82a12f351d88306dc076311abda5b28d0c756ab53e189ebff48436094b`.
+
+| Key | Branches | Status | Export basis and accuracy | Remaining fields |
+|---|---:|---|---|---|
+| `site` | 257 | exact | `txgio_address_point`, `site` | Source acquisition and update dates |
+| `street_range` | 101 | approximate | `manual_street_range`, `street_range` | Census row and segment |
+| `inferred_city` | 28 | approximate | `manual_approximate`, `approximate` | Texas object ID |
+
+Site and inferred-city points come from [Texas Geographic Information Office
+StratMap Address Points](https://geographic.texas.gov/stratmap/address-points.html),
+July 28, 2026, and contributing 911 districts (CC0 1.0). Inferred cities use
+the U.S. Census Bureau’s [TIGERweb incorporated places](https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Places_CouSub_ConCity_SubMCD/MapServer/4)
+as of January 1, 2026. Street ranges use the [U.S. Census Bureau Geocoder](https://geocoding.geo.census.gov/geocoder/Geocoding_Services_API.html),
+benchmark Public_AR_Current 4, December 18, 2026. Valley Table made the
+matching and exclusion decisions. No agency endorsement is implied. Even an
+exact civic site can represent several tenants and cannot identify an entrance.
+
+### Rebuilding the browser data
+
+Keep the two reviewed files outside the checkout. The importer checks their
+pinned SHA-256 digests, takes positions and provenance only from
+`coordinates.json`, and copies only the original street and city from
+`branches.csv`. Disputed, missing and held records remain outside the script.
+
+```sh
+python3 -IB research/build_nearby.py "$REVIEWED_DIRECTORY"
+python3 -IB research/build_nearby.py "$REVIEWED_DIRECTORY" --check
+node --test tests/list.test.js
+```
+
+For a correction, recheck the source edition, credits, actual address and
+eligible IDs. Review both new input digests together. Update the importer
+and this source key if provenance changes. Rebuild the script, reconcile
+coverage and the expected counts in the tests, and review the diff including
+any [affected districts](districts.md). Never update a guard from a changed
+live street while carrying forward the old point.

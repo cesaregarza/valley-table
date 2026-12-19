@@ -30,8 +30,11 @@ test("browser districts follow the reviewed addresses and stable links", () => {
   assert.equal(restaurants.filter((r) => list.districtFor(r)).length, branches.size);
   assert.deepEqual(districts.map((d) => [d.id, d.branches.length]), [
     ["palms-crossing", 6], ["la-plaza", 8], ["10th-dove", 8], ["10th-auburn", 9],
-    ["downtown-brownsville", 6], ["south-jackson", 5],
+    ["mercado-district", 5], ["downtown-mcallen", 7], ["arts-district", 4], ["10th-central", 7],
+    ["west-expressway", 4], ["downtown-brownsville", 6], ["downtown-harlingen", 4],
+    ["west-griffin", 5], ["south-jackson", 5], ["downtown-port-isabel", 4],
   ]);
+  assert.equal(branches.size, 82);
 });
 
 test("shared addresses keep separate tenants and a refresh never infers membership", () => {
@@ -43,10 +46,68 @@ test("shared addresses keep separate tenants and a refresh never infers membersh
   for (const change of [{ id: "new tenant" }, { city: "Pharr" }, { street: "3300 W Expy 83 Ste 1235" }, { street: "" }]) {
     assert.equal(list.districtFor({ ...branch, ...change }), "");
   }
-  // Panera at Shops at 29, two nearby outliers, Trenton and the disputed north Logan’s.
-  for (const id of ["V673ec93172", "M1302", "R24", "M1911", "Vdc3cc736a7"]) {
+  // Costa Messa now belongs to a separate area west of Palms Crossing.
+  assert.equal(list.districtFor(restaurants.find((r) => r.id === "R24")), "west-expressway");
+  for (const id of ["V673ec93172", "M1302", "M1911", "Vdc3cc736a7"]) {
     assert.equal(list.districtFor(restaurants.find((r) => r.id === id)), "");
   }
+});
+
+test("only reviewed locations with unchanged IDs, streets and cities receive distances", () => {
+  const known = restaurants.filter(list.pointFor);
+  const points = known.map(list.pointFor);
+  assert.equal(restaurants.length, 546);
+  assert.equal(points.length, 386);
+  assert.equal(points.filter((p) => p.status === "approximate").length, 129);
+  assert.equal(points.filter((p) => p.accuracy === "site").length, 257);
+  assert.equal(points.filter((p) => p.accuracy === "inferred_city").length, 28);
+  assert.equal(points.filter((p) => p.accuracy === "street_range").length, 101);
+  assert.equal(new Set(points.map((p) => [p.lat, p.lon].join())).size, 353);
+  assert.equal(known.filter(list.districtFor).length, 74);
+  for (const b of known) {
+    const point = list.pointFor(b);
+    assert.ok(point.lat > 25 && point.lat < 27 && point.lon > -100 && point.lon < -97);
+    assert.equal(list.pointFor({ ...b, name: "Renamed", price: null }), point);
+    assert.equal(list.pointFor({ ...b, id: "new tenant" }), null);
+    assert.equal(list.pointFor({ ...b, street: b.street + " " }), null);
+    assert.equal(list.pointFor({ ...b, city: b.city.toLowerCase() }), null);
+  }
+  for (const id of ["M1832", "V854541dc82", "V083afaeb17"]) {
+    const b = restaurants.find((r) => r.id === id);
+    assert.ok(list.districtFor(b));
+    assert.equal(list.pointFor(b), null);
+  }
+});
+
+test("a one-time position must be fresh, plausible and sufficiently precise", () => {
+  const now = Date.now();
+  const coords = { latitude: 26.18, longitude: -98.23, accuracy: 5 };
+  const check = (change, timestamp = now) => list.positionError({ coords: { ...coords, ...change }, timestamp }, now);
+  assert.equal(check({}), "");
+  assert.equal(check({ accuracy: 0 }), "");
+  assert.ok(list.positionError(null, now));
+  for (const timestamp of [null, NaN, now - 60001, now + 1, String(now)]) assert.ok(check({}, timestamp));
+  for (const fields of [{ latitude: 91 }, { longitude: -181 }, { latitude: NaN }, { longitude: null },
+    { accuracy: -1 }, { accuracy: undefined }, { accuracy: Infinity }, { accuracy: 1001 }]) assert.ok(check(fields));
+});
+
+test("unrounded straight-line miles include the boundary and exclude unlocated branches", () => {
+  const here = { latitude: 26.184469, longitude: -98.236289 };
+  assert.equal(list.milesBetween(here, { lat: here.latitude, lon: here.longitude }), 0);
+  assert.ok(Math.abs(list.milesBetween(here, { lat: 26.1941, lon: -98.232078 }) - 0.71482) < 0.00001);
+  const branch = (id, key, tier) => ({ id, key, tier, kinds: ["tacos"], menus: 1, district: "center" });
+  const records = [branch("far", "A", 0), branch("near", "A", 1), branch("outside", "B", 1), branch("unknown", "C", 1)];
+  const nearby = { radius: 5, miles: new Map([["far", 5], ["near", 4.999], ["outside", 5.001]]) };
+  const active = { ...picks(["tacos"], [], true), district: "center", nearby };
+  const pool = list.searchPool(records, null);
+  assert.deepEqual(list.matching(pool, active).map((p) => p.id), ["far", "near"]);
+  assert.equal(list.countChoice(pool, active, "price", 1), 1);
+  assert.equal(list.countChoice(pool, active, "district", ""), 1);
+  assert.equal(list.countChoice(pool, { ...active, nearby: null }, "district", ""), 3);
+  const suggestions = records.map((it) => ({ it }));
+  assert.deepEqual(list.similarMatches(suggestions, active).map((p) => p.it.id), ["near"]);
+  assert.deepEqual(list.similarMatches(suggestions, { ...active, price: new Set([0]) }).map((p) => p.it.id), ["far"]);
+  assert.deepEqual(list.similarMatches(suggestions, picks()).map((p) => p.it.id), ["far", "outside", "unknown"]);
 });
 
 test("Taco Palenque branches must each satisfy district, search, food, price and menu picks", () => {
@@ -180,6 +241,10 @@ test("query hints offer guide tiers, moods, cities and listed hours", () => {
   assert.deepEqual(hint("pizza under $12"), { q: "pizza", price: [] });
   assert.deepEqual(hint("date   Night"), { mood: "date" });
   assert.deepEqual(hint("tacos near me"), { q: "tacos", city: true, hours: false });
+  assert.deepEqual(hint("tacos near  ME"), { q: "tacos", city: true, hours: false });
+  assert.deepEqual(hint("tacos AROUND  here"), { q: "tacos", city: true, hours: false });
+  assert.equal(list.withoutLocationHint("tacos near  ME open now"), "tacos open now");
+  assert.equal(list.withoutLocationHint("tacos near Mercedes"), "tacos near Mercedes");
   assert.deepEqual(hint("open now near me"), { q: "", city: true, hours: true });
   assert.deepEqual(hint("pizza open now in Pharr"), { q: "pizza in Pharr", city: false, hours: true });
   assert.equal(hint("tacos 10th Street"), null);

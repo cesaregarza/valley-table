@@ -126,16 +126,22 @@ invalid notes included.
 
 ## The home page
 
-The start page has a search box, a district picker, four price tiers, a food
-line, five moods and one button that shows the list. The list opens from
-that button, from a search, from a pick under the search box or from any
-address with a query string, and Back returns to the start page.
+Start with a search, Around here, a district, food, meal price or a mood.
+Show restaurants opens the list with your picks. An address with a query
+string opens the list directly.
 
+- **Around here.** Tap the button below search on either page to request
+  one browser location. The default radius is 5 miles. Choose 1, 3, 5, 10
+  or 25 miles, update your position manually, or turn the filter off. This
+  works together with named areas and your other picks. Distances are
+  approximate straight-line miles. Restaurants appear nearest first, with
+  search relevance breaking ties. Each chain shows its closest matching
+  branch, even when sorting those branches by name or meal price.
 - **Food district.** A visitor can pick an area before searching or change it
   above the list on a phone and in the sidebar on desktop. For example,
   `/?district=palms-crossing` opens the Palms Crossing restaurants directly.
   The guide applies all picks to each branch before grouping brands. All areas
-  includes every branch, even ones outside the six featured districts. An
+  includes every branch, even ones outside the 14 featured districts. An
   unknown district link uses All areas and keeps the other valid picks.
   See the [district review](research/districts.md) for coverage and corrections.
 - **Food.** The selector lists nine groups, each with the kinds inside it. A
@@ -156,14 +162,15 @@ address with a query string, and Back returns to the start page.
 - **With a checked menu.** For a place search or when browsing, any checked
   item at the location counts. A dish search requires a matching checked item.
   Earlier samples never qualify.
-- **Search order.** Exact names appear first, then matching checked items.
+- **Ordinary search order.** Exact names appear first, then matching checked items.
   The guide's order breaks ties. Choosing a price or alphabetical sort takes
   precedence over both.
 - **Search suggestions.** A budget like "tacos under $10" or "$$" offers a
   price filter. A mood like "date night" offers the corresponding mood button
-  when ordinary search has no results. "Near me" offers a city picker and
-  "open now" points to listed hours. The guide uses no device location and
-  cannot confirm current availability.
+  when ordinary search has no results. "Near me" and "around here" offer a
+  city picker and point to the Around here button. Typing or following a link
+  never requests location.
+  "Open now" points to listed hours. The guide cannot confirm current availability.
 - **The list** grows by a fixed step with a "Show more" button and says how
   many it shows. At its end it offers each pick to drop, with the size of the
   wider list.
@@ -181,10 +188,34 @@ The list's address holds the district ID in `district`, the search in `q`,
 comma-separated lists in `food` and `price` (price tiers count from 1),
 `menus=1` and `sort`. A `mood` can share a link with a district.
 `/?show=all` is the whole list. The start page keeps its address bare.
-Back restores the number of rows shown, expanded branches, scroll position
+For ordinary lists, Back restores the rows shown, expanded branches, scroll position
 and selected link once the results arrive. When the link came from Similar
 dishes, the page keeps the returned suggestions in the history entry so
 Back can restore them without another Explore request.
+
+### Distance coverage and privacy
+
+Only the guide document allows same-origin geolocation. The browser must
+allow the request. Each tap uses `getCurrentPosition` with no cached fix,
+a 10-second browser timeout and a 15-second overall deadline. Cancel ignores
+any later response. Invalid fixes, timestamps in the future or over a minute
+old, and accuracy worse than 1 km leave the ordinary guide available.
+
+The page computes great-circle distances in memory. The guide never sends
+the device location or distances to a server, saves them in storage, or
+writes them to the URL or history. It discards the fix after computing
+distances. Leaving the page, clearing the filter or reloading discards those
+distances. Shared links keep the regular filters and ordinary sort. Existing
+search and Explore requests send the same fields as before. Back from a
+Similar dish restores the original guide-wide suggestions. Nearby results,
+branch order, focus and scroll position stay out of that history entry.
+
+Of 546 branches, 257 have a reviewed civic site and 129 have an estimated
+site. Around here excludes the other 160. Estimates use a street range or
+a Texas point with an inferred municipality. A branch must still match the
+reviewed ID, street including suite, and city exactly. This prevents borrowing
+a neighbor’s position or carrying a location through a move.
+See [coordinate sources and updates](research/geocoding.md#around-here).
 
 ## Explore
 
@@ -196,18 +227,18 @@ it two ways.
   sends the phrase for a live ranking, as described under
   [Privacy and provider behavior](#privacy-and-provider-behavior). When they
   are off, the words are matched against menus in the guide and nothing leaves
-  the server. The page applies the current district, food and price picks to the
+  the server. The page applies distance, district, food and price picks to the
   restaurants in the returned suggestions, including when a pick changes.
   Price uses the estimated meal per person. A dish can cost more or less.
 - **A mood button**: Comfort food, For sharing, Sweet tooth, Date night or
   Brunch. Moods match dish names against fixed food lists on the server and
-  never call either provider. Choosing a mood keeps the district and clears
-  the other picks. Changing districts keeps the mood. Picking food, price,
+  never call either provider. Choosing a mood keeps the district and nearby
+  filters. Changing either keeps the mood. Picking food, price,
   checked menus or a new search leaves the mood.
 
-Both lists filter the returned suggestions by district in the browser. The
+Both lists filter returned suggestions by district and radius in the browser. The
 server still ranks the whole guide and limits each list to 12 suggestions,
-so an empty district result can miss other matching dishes there.
+so a short list can miss other matching dishes nearby.
 
 Suggestions are based on dish names only and do not verify ambience or dietary
 safety. The panel says so when it finds nothing.
@@ -429,8 +460,9 @@ For the optional browser checks, run the local server with
 In an environment with Playwright and Chromium available, run
 `node tests/diner.browser.cjs 8080`. Set `CHROMIUM` to the executable path
 to use a system installation. These phone and desktop checks exercise
-keyboard selection, district links, filters, delayed searches on Back and the opt-in
-Explore controls. The browser allows only loopback requests, simulates both
+keyboard selection, district links, simulated browser locations, permission
+failures, filters, delayed searches on Back and the opt-in Explore controls.
+The browser allows only loopback requests, simulates both
 provider disclosures and intercepts the live Explore requests.
 
 ## Offline tools

@@ -89,6 +89,108 @@
       ]
     },
     {
+      "id": "mercado-district",
+      "name": "Mercado District",
+      "city": "McAllen",
+      "anchor": "4400 N 23rd St",
+      "boundary": "Only the five tenant addresses at 4400 N 23rd Street. The shared footprint counts as one site. Exclude 4401 and 4120.",
+      "links": [
+        "https://www.themercadodistrict.com/",
+        "https://www.teddysrgv.com/locations",
+        "https://www.themercadodistrict.com/tenant/momole",
+        "https://www.blubrasserie.com/contact",
+        "https://sanctumcaffeine.com/about",
+        "https://toast.app/r/maktub-mcallen"
+      ],
+      "branches": [
+        {"id": "M1151", "street": "4400 N 23rd St #107", "name": "Maktub Arabian Food & Tacos"},
+        {"id": "M1192", "street": "4400 N 23rd St, Ste 161", "name": "Sanctum Caffeine"},
+        {"id": "M1642", "street": "4400 N 23rd St, Suite 104", "name": "Joelene’s"},
+        {"id": "M2001", "street": "4400 N 23rd St, Suite 160", "name": "Momole USA"},
+        {"id": "V75747b6b91", "street": "4400 N 23rd St Ste 444", "name": "Blu Brasserie"}
+      ]
+    },
+    {
+      "id": "downtown-mcallen",
+      "name": "Downtown McAllen",
+      "city": "McAllen",
+      "anchor": "116 S 17th St",
+      "boundary": "Core near Guerra, 100–300 blocks of S 15th through S 17th and 1416 Austin. Exclude the longer chain reaching Bicentennial and truck parks.",
+      "links": [
+        "https://visitmcallen.com/visit/must-try-restaurants-in-downtown-mcallen-tx/",
+        "https://www.patioonguerra.com/",
+        "https://www.mariacruzcuisine.com/",
+        "https://www.mcallen.net/docs/default-source/planning-files/envision-mcallen-comprehensive-plan---final.pdf#page=70"
+      ],
+      "branches": [
+        {"id": "M1022", "street": "203 S 17th St", "name": "El Pocito"},
+        {"id": "M1091", "street": "321 S 17th St", "name": "Rex Cafe & Bakery"},
+        {"id": "M1092", "street": "1416 Austin Ave", "name": "La Mordida"},
+        {"id": "M2312", "street": "221 S 15th St, Suite A1", "name": "Tacos y Pupusas De Volada"},
+        {"id": "M2371", "street": "104 S 16th St", "name": "Doris’ Snacks"},
+        {"id": "R22", "street": "314 S 16th St", "name": "Maria Cruz"},
+        {"id": "V6046886eb2", "street": "116 S 17th St", "name": "The Patio on Guerra"}
+      ]
+    },
+    {
+      "id": "arts-district",
+      "name": "Main St Arts District",
+      "city": "McAllen",
+      "anchor": "905 N Main St",
+      "boundary": "Only the four North Main addresses from 701 through 1017 around the arts corridor. Excludes North 10th.",
+      "links": [
+        "https://theimasonline.org/culturaldistrict/",
+        "https://visitmcallen.com/experiences/food-lovers/mexican-and-tex-mex/",
+        "https://espanaonmain.com/contact/"
+      ],
+      "branches": [
+        {"id": "M1021", "street": "1017 N Main St", "name": "Tacos El Plebe"},
+        {"id": "R30", "street": "905 N Main St", "name": "Mikhuna Japanese-Peruvian Cuisine"},
+        {"id": "R31", "street": "920 N Main St, Ste 100", "name": "Zaya"},
+        {"id": "V20cff4b4d5", "street": "701 N Main Street", "name": "Espana Nouveau Mediterranean"}
+      ]
+    },
+    {
+      "id": "10th-central",
+      "name": "N 10th, 400–800",
+      "city": "McAllen",
+      "anchor": "609 N 10th St",
+      "boundary": "Only the seven listings from 401 through 819 N 10th. Keep the Dove, Auburn and North Main groups separate.",
+      "links": [
+        "https://www.restaurantji.com/tx/mcallen/mamas-pizzeria-/",
+        "https://www.restaurantji.com/tx/mcallen/kreative-grounds-caf-/",
+        "https://www.yellowpages.com/mcallen-tx/mip/alonsos-tres-rios-restaurant-29716181"
+      ],
+      "branches": [
+        {"id": "M1102", "street": "819 N 10th St, Suite B", "name": "Garcia’s Snacks"},
+        {"id": "M1301", "street": "401 N 10th St", "name": "Mama's Pizzeria + Italian Kitchen"},
+        {"id": "M1312", "street": "801 N 10th St", "name": "Alonso's Tres Rios Restaurant"},
+        {"id": "M1462", "street": "500 N 10th St", "name": "Tokyo Sushi Bar (Tokyo Japanese Restaurant)"},
+        {"id": "M1631", "street": "609 N 10th St", "name": "Kreative Grounds Café"},
+        {"id": "M1961", "street": "504 N 10th St #B11", "name": "Cabalen Restaurant"},
+        {"id": "M2412", "street": "709 N 10th St", "name": "Tortilla Aries"}
+      ]
+    },
+    {
+      "id": "west-expressway",
+      "name": "W Expy, 4000–4100",
+      "city": "McAllen",
+      "anchor": "4013 W Expressway 83",
+      "boundary": "Only the four first-party addresses from 4013 through 4129 W Expressway 83. All four coordinates are estimated. Keep separate from Palms Crossing.",
+      "links": [
+        "https://costamessargv.com/contact/",
+        "https://www.restaurantpalominos.com/",
+        "https://panda-boba-tea.square.site/",
+        "https://zenasianbistrotx.com/"
+      ],
+      "branches": [
+        {"id": "M2421", "street": "4129 W Expressway 83, Suite 20", "name": "Zen Asian Bistro and Sushi"},
+        {"id": "R24", "street": "4013 W Expressway 83", "name": "Costa Messa (South McAllen)"},
+        {"id": "V024c842629", "street": "4117 W Expressway 83", "name": "Palominos Restaurant"},
+        {"id": "Vcce8fa9df3", "street": "4037 W Expressway 83 Ste 115", "name": "Panda Boba Tea"}
+      ]
+    },
+    {
       "id": "downtown-brownsville",
       "name": "Downtown Brownsville",
       "city": "Brownsville",
@@ -106,6 +208,44 @@
         {"id": "V9399a009ea", "street": "1200 E Adams St", "name": "Dodici Pizza + Wine"},
         {"id": "Vcdaa3f6c69", "street": "1212 E Washington St", "name": "Terras Urban Mexican Kitchen"},
         {"id": "V3fe2171e43", "street": "425 E 10th St", "name": "Ricardo’s Restaurant"}
+      ]
+    },
+    {
+      "id": "downtown-harlingen",
+      "name": "Downtown Harlingen",
+      "city": "Harlingen",
+      "anchor": "204 E Jackson Ave",
+      "boundary": "102 W Jackson through 220 E Jackson and Colletti’s at 202 S 1st. J & B’s at 204 E Jackson has a verified street address for district browsing only.",
+      "links": [
+        "https://jandbscafe.com/",
+        "https://collettis.net/contact-us",
+        "https://www.exploreharlingenblog.com/post/j-b-s-caf%C3%A9-where-good-food-history-and-community-meet",
+        "https://business.harlingen.com/list/ql/restaurants-food-beverages-46"
+      ],
+      "branches": [
+        {"id": "R16", "street": "202 S 1st St", "name": "Colletti's Italian Restaurant"},
+        {"id": "V4003273ae7", "street": "220 E Jackson Ave", "name": "Gracie's Goodies"},
+        {"id": "Vd7ff9bf468", "street": "102 W Jackson Ave", "name": "Girl of All Trades"},
+        {"id": "V083afaeb17", "street": "204 E Jackson", "name": "J & B’s Cafe"}
+      ]
+    },
+    {
+      "id": "west-griffin",
+      "name": "West Griffin Parkway",
+      "city": "Mission",
+      "anchor": "401 W Griffin Pkwy",
+      "boundary": "The 300–600 blocks of West Griffin in Mission, including the verified Delia’s at 602 for district browsing only. Excludes East Griffin and the 1500 block.",
+      "links": [
+        "https://elpatomexicanfood.com/401-w-griffin-parkway-mission-tx/",
+        "https://deliastamales.com/contact/",
+        "https://www.restaurantji.com/tx/mission/taqueria-oviedo-/"
+      ],
+      "branches": [
+        {"id": "M1721", "street": "305 W Griffin Pkwy", "name": "Taqueria La Mexicana"},
+        {"id": "M1722", "street": "301 W Griffin Pkwy Ste 1", "name": "100% Antojitos Mexicanos"},
+        {"id": "V03d71ef5d6", "street": "401 W Griffin Parkway", "name": "El Pato Mexican Food"},
+        {"id": "V34502e43c8", "street": "608 W Griffin Pkwy", "name": "Taqueria Oviedo"},
+        {"id": "V854541dc82", "street": "602 W Griffin Pkwy", "name": "Delia’s Specializing in Tamales"}
       ]
     },
     {
@@ -127,6 +267,26 @@
         {"id": "V95d23939f2", "street": "6811 S Jackson Rd", "name": "El Vagoncito Chilango"},
         {"id": "M1532", "street": "6901 S Jackson Rd", "name": "Mexican Buffet Los Chilaquiles"},
         {"id": "M2011", "street": "6907 S Jackson Rd", "name": "Taquería Lalo"}
+      ]
+    },
+    {
+      "id": "downtown-port-isabel",
+      "name": "Downtown Port Isabel",
+      "city": "Port Isabel",
+      "anchor": "110 N Garcia St",
+      "boundary": "The downtown core by the lighthouse, from 101 W to 418 E Queen Isabella Boulevard and the listed Garcia and Maxan addresses only.",
+      "links": [
+        "https://portisabel-texas.com/blog/lighthouse/",
+        "https://www.portisabelchamber.com/members/pirates-landing-restaurant-2/",
+        "https://www.gulfseafoodmarket.com/",
+        "https://fromtherestaurant.com/el-jefe/locations/",
+        "https://www.portisabelsouthpadre.com/2023/07/06/hopper-haus-bar-and-grill-is-a-slice-of-bavarian-heaven/"
+      ],
+      "branches": [
+        {"id": "R39", "street": "110 N Garcia St, Ste B", "name": "Pirate’s Landing Restaurant & Bar"},
+        {"id": "R40", "street": "207 E Maxan St", "name": "Joe's Oyster Bar"},
+        {"id": "V56d6dc761f", "street": "101 W Queen Isabella Blvd", "name": "El Jefe Restaurant"},
+        {"id": "V9f3b4260bd", "street": "418 E Queen Isabella Blvd", "name": "Hopper Haus Bar & Grill"}
       ]
     }
   ]
