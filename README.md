@@ -293,6 +293,11 @@ failure leaves the original live ranking and `ok` status intact. Neither
 provider gets retries or redirects. Logs and replies omit keys and provider
 responses. Request logs omit the search phrase.
 
+Each provider call opens and closes its own HTTPS connection. Both providers
+reuse Python's default TLS context from first use until the process exits.
+Certificate and hostname checks stay enabled. Restart the process after a
+change to the system trust store.
+
 ### Repeated searches and timing
 
 For a successful live ranking, the server remembers the ordered menu entries

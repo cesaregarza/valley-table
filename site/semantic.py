@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import array
 import collections
+import functools
 import hashlib
 import hmac
 import http.client
@@ -215,9 +216,15 @@ def request_embeddings(key: str, texts: list[str], *, timeout: float) -> list[li
         raise Unavailable() from None
 
 
+@functools.cache
+def _tls_context() -> ssl.SSLContext:
+    """Load the system trust store on first use. Leave the shared defaults untouched."""
+    return ssl.create_default_context()
+
+
 def _post(host: str, path: str, key: str, body: bytes, cap: int, timeout: float) -> tuple[int, bytes]:
     deadline = time.monotonic() + timeout
-    conn = http.client.HTTPSConnection(host, 443, timeout=timeout, context=ssl.create_default_context())
+    conn = http.client.HTTPSConnection(host, 443, timeout=timeout, context=_tls_context())
     try:
         conn.request("POST", path, body=body, headers={
             "Authorization": "Bearer " + key,
