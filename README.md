@@ -220,7 +220,8 @@ search, including the anchor. The page looks up each place by id in the
 - **Related suggestions** are ranked from checked dish names and their stated
   cooking methods only. Foods, food families, cooking methods and moods named
   in the phrase first narrow the candidates, and a named method must be stated
-  for that dish.
+  for that dish. Live ranking computes cosine similarity once per distinct
+  eligible vector. Each matching menu position keeps its own place and price.
 - A chicken burger ("hamburguesa de pollo") also relates to chicken sandwiches,
   in related only and under the same methods and other foods: "grilled chicken
   burger" can suggest a grilled chicken sandwich, never a fried one. A plain
@@ -238,7 +239,8 @@ whole phrase comes first, then dishes whose main food holds the phrase's
 words, then dishes holding them anywhere in the name. It is word matching, not
 translation, so a phrase in other words may find nothing.
 
-Status `ok` means a live ranking ran. `local` means nothing left the server.
+Status `ok` means the server computed or reused a live ranking. `local` means
+nothing left the server.
 `limited` means the live call was over quota, and `unavailable` means live
 ranking is off and nothing local was found, or the provider call failed. After
 a failed or limited live call, related holds the local ranking. Direct matches
@@ -263,17 +265,13 @@ Nothing goes to them until the visitor presses it. Local phrases, refused
 phrases and moods are never sent. The phrase is the visitor's search, so
 it is in the page address like any search.
 It reaches `/api/explore` in the POST body, and request logs record only the
-method, the path without its query string and the status. The server normalizes the phrase (Unicode NFKC, case folded, spaces
-collapsed) and sends that text alone to the OpenAI embeddings API
+method, the path without its query string and the status. When a fresh
+embedding is needed, the server normalizes the phrase (Unicode NFKC, case
+folded, spaces collapsed) and sends that text alone to the OpenAI embeddings API
 (`text-embedding-3-small`, 256 dimensions), with no visitor address, cookie or
-other request detail. The result vector is kept in process memory, keyed by a
-hash of the normalized phrase, and reused for the same phrase for ten minutes.
-At most 128 vectors are kept. An expired entry is dropped only when its phrase
-comes again or newer entries push it out, so it can stay in memory until then
-or until the process restarts. A phrase repeated after ten minutes, after
-being pushed out, or while its first call is still running is sent again.
-Nothing is written to disk. OpenAI handles what it receives under its API
-terms.
+other request detail. The server caches the result vector under a hash of
+the normalized phrase. Concurrent misses can send the same phrase twice.
+OpenAI handles what it receives under its API terms.
 
 The server waits up to eight seconds for the embedding. A successful live
 ranking can then use one optional request to [TypeSafe System One](https://docs.typesafe.ai/api/system-one).
@@ -286,8 +284,8 @@ Each title and method combination gets one independent [yes/no question](https:/
 in the batch. English and Spanish equivalents and close substitutes count.
 Only a probability below 0.40 removes a suggestion. Identical labels share
 that decision. The remaining checked dishes keep their original order. The
-list can be empty. Only decisions are cached, up to 128 batches for ten minutes
-each, keyed by a hash of the full request including the phrase and labels.
+list can be empty. The server caches only complete batches of decisions under
+a hash of the full request including the phrase and labels.
 
 The server waits at most 1.25 seconds for Jev. A timeout, missing or malformed
 answer, concurrent request for the same batch, exhausted quota or provider
@@ -295,13 +293,38 @@ failure leaves the original live ranking and `ok` status intact. Neither
 provider gets retries or redirects. Logs and replies omit keys and provider
 responses. Request logs omit the search phrase.
 
+### Repeated searches and timing
+
+For a successful live ranking, the server remembers the ordered menu entries
+before the Jev check. The cache key hashes the words used by local search,
+the normalized provider text and the TypeSafe flag together. A hit skips the
+menu scan and embedding step. Each request still gets a fresh reply and only
+an opted-in request can use Jev. A failed check can run again on the next
+request. An embedding failure never caches a fallback ranking.
+
+Vectors, rankings and decisions each have a separate 128-entry cache in
+process memory. Each entry is reusable for ten minutes from insertion.
+It can leave sooner if newer entries push it out. Expired entries stay in
+memory until looked up, evicted or the process stops. These caches retain
+no search text and write nothing to disk. Rankings belong to the bundled menu
+and survive updates to hours alone.
+
+Every 20 completed live ranking attempts, the server logs counts and total
+elapsed milliseconds separately for ranking hits and misses, then resets
+the counters. Time includes provider waits. Misses include failed or limited
+embedding calls. Local searches, refusals, moods and phrases with no eligible
+items are excluded. The summary contains no queries, hashes, dishes, visitor
+identifiers or provider data.
+
 ### Quota
 
 Each provider has a separate budget per server process of two simultaneous
 calls, ten per rolling minute and 300 per rolling day. A call counts when it
 starts, so failed calls count too. A stalled call holds its slot until it
 ends. Exceeding the embedding budget gives `limited`. Exceeding the Jev budget
-skips that check. Moods, local phrases and cache hits use no quota.
+skips that check. Moods and local phrases use no quota. A hit in a provider's
+own cache uses none of its quota. A ranking hit skips the embedding call but
+can still use Jev quota if that check is enabled and its decisions are absent.
 
 ### Key handling
 

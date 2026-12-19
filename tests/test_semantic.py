@@ -309,10 +309,20 @@ class EmbeddingsTests(ProviderCase):
         emb.nearest("comfort food")
         self.assertEqual(len(self.provider.calls), 2)
 
+    def test_only_distinct_requested_vectors_are_scored(self):
+        emb = self.make()
+        self.assertEqual(emb.nearest("comfort food", []), [])
+        self.assertFalse(self.provider.calls)
+        all_scores = emb.nearest("comfort food")
+        self.assertEqual(emb.nearest("comfort food", [1, 2, 1]), [all_scores[i] for i in (1, 2, 1)])
+        with mock.patch.object(semantic, "sum", wraps=sum, create=True) as dot:
+            self.assertEqual(emb.nearest("comfort food", [2, 0, 2]), [all_scores[0]] * 3)
+            self.assertEqual(dot.call_count, 1)
+
     def test_cache_is_bounded(self):
         emb = self.make()
         for i in range(semantic.CACHE_SIZE + 50):
-            emb._store(b"%d" % i, [0.0])
+            emb.store(b"%d" % i, [0.0])
         self.assertEqual(len(emb._cache), semantic.CACHE_SIZE)
 
     def test_minute_quota_counts_failures(self):
