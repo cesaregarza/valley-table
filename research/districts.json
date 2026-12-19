@@ -1,0 +1,133 @@
+{
+  "as_of": "2026-12-19",
+  "districts": [
+    {
+      "id": "palms-crossing",
+      "name": "Palms Crossing",
+      "city": "McAllen",
+      "anchor": "3300 W Expressway 83 at Ware Road",
+      "boundary": "Only branches matched in the center directory at 3000–3500 W Expressway 83. Exclude nearby 3701 and 4013.",
+      "links": [
+        "https://www.palmscrossing.com/directory"
+      ],
+      "branches": [
+        {"id": "R23", "street": "3400 W. Expressway 83, Suite 700", "name": "Brocheta Mediterranean Bistro"},
+        {"id": "M1832", "street": "3300 W Expy 83 Ste 130", "name": "La Casa de la Abuela McAllen"},
+        {"id": "M2252", "street": "3300 W Expy 83 Ste 1235", "name": "La Costa Grill"},
+        {"id": "Va50e4cfa70", "street": "3400 W Expy 83, Ste 140", "name": "PRIME Steak & Seafood"},
+        {"id": "V2344a139a6", "street": "3500 W Expressway 83", "name": "Romano's Macaroni Grill"},
+        {"id": "Vd0dcb9fdab", "street": "3000 W Expressway 83", "name": "Saltgrass Steak House"}
+      ]
+    },
+    {
+      "id": "la-plaza",
+      "name": "La Plaza Mall",
+      "city": "McAllen",
+      "anchor": "2200 S 10th St",
+      "boundary": "Seven tenants at the same mall civic site and Logan’s Roadhouse on the east ring road at 2224 S 10th. Only the listed south location. Do not infer individual suites from shared points.",
+      "links": [
+        "https://www.simon.com/mall/la-plaza/stores/print",
+        "https://www.simon.com/siteassets/directory/la-plaza-dining.pdf",
+        "https://tacopalenque.com/locations/",
+        "https://logansroadhouse.com/locations/us/tx/mcallen/2224-s-10th-street/"
+      ],
+      "branches": [
+        {"id": "V472481b569", "street": "2200 S 10th St", "name": "Casa Madre"},
+        {"id": "Va719c54c9d", "street": "2200 S 10th St", "name": "Kumori Express"},
+        {"id": "V124576d87d", "street": "2200 S 10th St", "name": "Mori Japanese Grill"},
+        {"id": "V8357c25ec0", "street": "2200 S 10th St", "name": "Palenque Grill"},
+        {"id": "V12c0888b07", "street": "2200 S 10th St Suite B-81", "name": "Sweet Paris Crêperie & Café"},
+        {"id": "V74f64ce9a0", "street": "2200 S 10th St, Ste K04C", "name": "Taco Palenque"},
+        {"id": "V8e0b3fdd2c", "street": "2200 S 10th St Ste S03", "name": "Texas de Brazil"},
+        {"id": "V4c7f38c605", "street": "2224 S 10th St", "name": "Logan’s Roadhouse (south McAllen)"}
+      ]
+    },
+    {
+      "id": "10th-dove",
+      "name": "North 10th & Dove",
+      "city": "McAllen",
+      "anchor": "5401 N 10th St at Dove Ave",
+      "boundary": "Reviewed portion of N 10th, 5000–5499 only. Keep Nolana and Trenton separate.",
+      "links": [
+        "https://visitmcallen.com/experiences/shopping-in-mcallen/",
+        "https://www.gmar.org/listings/245421725/5401%2BN%2B10th%2BStreet%2B%23130%2C%2BMcAllen%2C%2BTX%2B78504/?sr_vendor=Gmar",
+        "https://costamessargv.com/tex-mex/"
+      ],
+      "branches": [
+        {"id": "R28", "street": "5001 N. 10th Street", "name": "El Divino Dining & Cocktails"},
+        {"id": "M1801", "street": "5101 N 10th St", "name": "Maison Stivalet"},
+        {"id": "M1101", "street": "5120 N 10th St", "name": "Lee’s Pharmacy Soda Fountain"},
+        {"id": "M1731", "street": "5204 N 10th St", "name": "Kiss & Fly"},
+        {"id": "M1011", "street": "5221 N 10th St, Suite 270", "name": "Fares Arabic Cuisine"},
+        {"id": "V5afe8345f8", "street": "5248 N 10th St", "name": "Costa Messa"},
+        {"id": "M1781", "street": "5401 N 10th St, Suite 111", "name": "Sweet Temptations"},
+        {"id": "M1471", "street": "5401 N 10th St, Suite 129", "name": "Kiri Kiri Korean Fried Chicken"}
+      ]
+    },
+    {
+      "id": "10th-auburn",
+      "name": "North 10th & Auburn",
+      "city": "McAllen",
+      "anchor": "N 10th St and Auburn Ave",
+      "boundary": "Reviewed 7700–8099 N 10th and 1200 Auburn Ave. Exclude Trenton, 7500 and 7600 blocks. Includes several retail properties.",
+      "links": [
+        "https://tacopalenque.com/locations/",
+        "https://www.domain-development.com/north-park-village",
+        "https://www.mousaimcallen.com/reservations/",
+        "https://visitmcallen.com/experiences/food-lovers/american/"
+      ],
+      "branches": [
+        {"id": "V6fdf7387af", "street": "7713 N 10th St", "name": "Andy's Frozen Custard"},
+        {"id": "Vd522fb7f8d", "street": "7805 N 10th St", "name": "Taco Palenque"},
+        {"id": "M1162", "street": "7912 N 10th St", "name": "Reyna’s BBQ & Cocina"},
+        {"id": "V51dc0fba6b", "street": "7913 N 10th St Ste 190", "name": "Another Broken Egg Cafe"},
+        {"id": "Va60c577d04", "street": "7913 N 10th St, Suite 150", "name": "GEN Korean BBQ"},
+        {"id": "V11dffa45cc", "street": "8024 N 10th St", "name": "Wallbangers Burger Bar"},
+        {"id": "M2381", "street": "8025 N 10th St #180", "name": "Taqueria El Paisano"},
+        {"id": "R20", "street": "1200 Auburn Ave, Suite 320", "name": "Mousai"},
+        {"id": "M2091", "street": "1200 Auburn Ave, Suite 350", "name": "Howling Rabbits BeerWorks"}
+      ]
+    },
+    {
+      "id": "downtown-brownsville",
+      "name": "Downtown Brownsville",
+      "city": "Brownsville",
+      "anchor": "E 12th St and E Adams St",
+      "boundary": "Reviewed downtown core, 1100–1299 E Adams and E Washington, plus 425 E 10th. Not the full downtown boundary.",
+      "links": [
+        "https://www.brownsvilletx.gov/532/Downtown-Brownsville",
+        "https://www.dodicipizza.com/location/dodici-pizza-and-wine/",
+        "https://visitbtx.com/members/rutledge-hamburgers/"
+      ],
+      "branches": [
+        {"id": "V3b5d2fad94", "street": "1105 E Adams St", "name": "Jolie Petite"},
+        {"id": "R01", "street": "1105 E Washington St", "name": "Le Rêve"},
+        {"id": "Vdf88a41d03", "street": "1126 E Washington St", "name": "Rutledge Hamburgers"},
+        {"id": "V9399a009ea", "street": "1200 E Adams St", "name": "Dodici Pizza + Wine"},
+        {"id": "Vcdaa3f6c69", "street": "1212 E Washington St", "name": "Terras Urban Mexican Kitchen"},
+        {"id": "V3fe2171e43", "street": "425 E 10th St", "name": "Ricardo’s Restaurant"}
+      ]
+    },
+    {
+      "id": "south-jackson",
+      "name": "South Jackson Road",
+      "city": "Pharr",
+      "anchor": "6811 S Jackson Rd",
+      "boundary": "Reviewed 6600–6999 block only in Pharr. Lalo is listed at 6907 despite an older URL naming a different restaurant.",
+      "links": [
+        "https://elvagoncitochilango.com/6811-south-jackson-road",
+        "https://loschilaquilespharr.com/",
+        "https://www.restaurantji.com/tx/pharr/taquer-a-lalo-/",
+        "https://www.restaurantji.com/tx/pharr/taquer-a-don-yeyo-/",
+        "https://mytexasrecord.org/pharr/development/taqueria-borrego-pinto-cup-renewal"
+      ],
+      "branches": [
+        {"id": "Ve2587fad10", "street": "6615 S Jackson Rd", "name": "Borrego Pinto Taqueria"},
+        {"id": "M2012", "street": "6715 S Jackson Rd", "name": "Taquería Don Yeyo"},
+        {"id": "V95d23939f2", "street": "6811 S Jackson Rd", "name": "El Vagoncito Chilango"},
+        {"id": "M1532", "street": "6901 S Jackson Rd", "name": "Mexican Buffet Los Chilaquiles"},
+        {"id": "M2011", "street": "6907 S Jackson Rd", "name": "Taquería Lalo"}
+      ]
+    }
+  ]
+}

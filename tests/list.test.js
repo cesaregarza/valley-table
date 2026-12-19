@@ -5,9 +5,78 @@ const { test } = require("node:test");
 const path = require("node:path");
 
 const list = require(path.join(__dirname, "..", "site", "list.js"));
+const { districts } = require("../research/districts.json");
+const { restaurants } = require("../site/data.json");
 
 const place = (key, kinds, tier, checked = false) => ({ key, kinds, tier, checked });
 const picks = (food = [], price = [], menus = false) => ({ food: new Set(food), price: new Set(price), menus });
+
+test("browser districts follow the reviewed addresses and stable links", () => {
+  const ids = new Set(), branches = new Set();
+  const guide = new Map(restaurants.map((r) => [r.id, r]));
+  assert.deepEqual(list.districts, districts.map(({ id, name, city, branches }) => ({
+    id, name, city, branches: branches.map((b) => [b.id, b.street]),
+  })), "Run python3 -IB research/build_districts.py after a district review");
+  for (const area of districts) {
+    assert.match(area.id, /^[a-z0-9]+(-[a-z0-9]+)*$/);
+    assert.ok(!ids.has(area.id) && area.name && area.city && area.anchor && area.boundary && area.links.length);
+    ids.add(area.id);
+    for (const branch of area.branches) {
+      assert.ok(!branches.has(branch.id), branch.id);
+      branches.add(branch.id);
+      assert.equal(list.districtFor(guide.get(branch.id)), area.id, branch.name + " needs address review");
+    }
+  }
+  assert.equal(restaurants.filter((r) => list.districtFor(r)).length, branches.size);
+  assert.deepEqual(districts.map((d) => [d.id, d.branches.length]), [
+    ["palms-crossing", 6], ["la-plaza", 8], ["10th-dove", 8], ["10th-auburn", 9],
+    ["downtown-brownsville", 6], ["south-jackson", 5],
+  ]);
+});
+
+test("shared addresses keep separate tenants and a refresh never infers membership", () => {
+  const plaza = restaurants.filter((r) => list.districtFor(r) === "la-plaza");
+  assert.equal(plaza.filter((r) => r.street.startsWith("2200 S 10th St")).length, 7);
+  assert.ok(plaza.some((r) => r.id === "V4c7f38c605")); // Logan’s on the ring road
+  const branch = restaurants.find((r) => r.id === "M1832");
+  assert.equal(list.districtFor({ ...branch, name: "Renamed", price: 42 }), "palms-crossing");
+  for (const change of [{ id: "new tenant" }, { city: "Pharr" }, { street: "3300 W Expy 83 Ste 1235" }, { street: "" }]) {
+    assert.equal(list.districtFor({ ...branch, ...change }), "");
+  }
+  // Panera at Shops at 29, two nearby outliers, Trenton and the disputed north Logan’s.
+  for (const id of ["V673ec93172", "M1302", "R24", "M1911", "Vdc3cc736a7"]) {
+    assert.equal(list.districtFor(restaurants.find((r) => r.id === id)), "");
+  }
+});
+
+test("Taco Palenque branches must each satisfy district, search, food, price and menu picks", () => {
+  const records = restaurants.filter((r) => r.brand === "Taco Palenque").map((r) => ({
+    ...r, key: r.brand, kinds: ["tacos"], tier: list.tierOf(r.price, [10, 15, 25]),
+    menus: r.menus?.length || 0, district: list.districtFor(r),
+  }));
+  const ids = new Set(records.map((it) => it.id));
+  const found = { ids, places: ids, matches: new Map() };
+  const pool = list.searchPool(records, found);
+  const plaza = { ...picks(["tacos"]), district: "la-plaza" };
+  const auburn = { ...picks(["tacos"], [1], true), district: "10th-auburn" };
+  const matches = (p) => list.matching(pool, p).map(({ it }) => it.id);
+  assert.equal(matches(picks()).length, records.length);
+  assert.equal(list.restaurants(pool), 1);
+  assert.deepEqual(matches(plaza), ["V74f64ce9a0"]);
+  assert.deepEqual(matches(auburn), ["Vd522fb7f8d"]);
+  assert.deepEqual(matches({ ...auburn, district: "la-plaza" }), []);
+  assert.deepEqual(matches({ ...auburn, food: new Set(["pizza"]) }), []);
+  assert.equal(list.countChoice(pool, plaza, "menus"), 0);
+  assert.equal(list.countChoice(pool, auburn, "district", "la-plaza"), 0);
+  assert.equal(list.countChoice(pool, auburn, "district", ""), 1);
+  assert.equal(list.countChoice(pool, plaza, "district", "10th-auburn"), 1);
+  const dishes = records.map((it) => ({ it }));
+  assert.equal(list.similarMatches(dishes, picks()).length, 1);
+  assert.deepEqual(list.similarMatches(dishes, plaza).map(({ it }) => it.id), matches(plaza));
+  assert.deepEqual(list.similarMatches(dishes, auburn).map(({ it }) => it.id), matches(auburn));
+  ids.delete("Vd522fb7f8d");
+  assert.deepEqual(list.matching(list.searchPool(records, found), auburn), []);
+});
 
 // Six ramen places, five of them Mexican, as in the guide: most ramen here is birria ramen.
 const POOL = [
@@ -97,7 +166,9 @@ test("similar dishes follow changing restaurant picks without changing the cache
   assert.equal(list.similarMatches(dishes, picks(["ramen"], [0], true)).length, 1);
   assert.equal(list.similarMatches(dishes, picks(["american"], [0])).length, 0);
   assert.equal(list.similarMatches(dishes, picks(["american"], [0, 1, 2, 3])).length, 1);
-  assert.deepEqual(list.similarMatches(dishes, picks()), dishes);
+  // The two Birria Co locations produce one suggestion. A later pick still sees both.
+  assert.deepEqual(list.similarMatches(dishes, picks()), dishes.filter((_, i) => i !== 4));
+  assert.equal(dishes.length, POOL.length);
 });
 
 test("query hints offer guide tiers, moods, cities and listed hours", () => {
@@ -116,11 +187,12 @@ test("query hints offer guide tiers, moods, cities and listed hours", () => {
   assert.equal(hint("hamburger"), null);
 });
 
-// The page's picks while the Brunch mood is shown: choosing a mood clears everything else.
+// The page's picks while the Brunch mood is shown.
 const inMood = (more = {}) => ({ q: "", ...picks(), mood: "brunch", ...more });
 
-test("a mood holds while nothing else is asked for", () => {
+test("a mood holds on its own or with a district", () => {
   assert.equal(list.moodKept(inMood()), "brunch");
+  assert.equal(list.moodKept(inMood({ district: "10th-dove" })), "brunch");
   assert.equal(list.moodKept({ q: "", ...picks(), mood: "" }), "");
 });
 
