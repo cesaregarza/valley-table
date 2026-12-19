@@ -6,7 +6,7 @@
   const {
     districts, districtFor, pointFor, positionError, milesBetween, byDistance,
     restaurants, matching, countChoice, moodKept, tierOf, tiers, suggest,
-    isChecked, checkedHit, searchPool, searchRank, similarMatches, searchHint,
+    isChecked, checkedHit, searchPool, searchRank, similarMatches, searchHint, withoutLocationHint,
   } = globalThis.ValleyList;
   const PAGE = { phone: 10, wide: 20 }; // rows added per step of the list
   const MAX_Q = 120;
@@ -491,8 +491,12 @@
     const order = SORTS[state.sort] || rank;
     const list = matching(pool, state).map((p) => p.it);
     if (!state.nearby) return group(list.sort(order));
-    // Always represent a chain by its closest eligible branch. Other sorts then use that branch.
-    const groups = group(list.sort((a, b) => byDistance(state.nearby, a, b) || rank(a, b)));
+    const closest = (a, b) => byDistance(state.nearby, a, b) || rank(a, b);
+    // The explicit search order and its match counts consider every eligible branch.
+    // Keep the best match's rank while displaying the closest address first within the chain.
+    if (!state.nearby.nearest && !state.sort) return group(list.sort(rank)).map((members) => members.sort(closest));
+    // Price and name sorts compare the displayed branches.
+    const groups = group(list.sort(closest));
     return state.nearby.nearest ? groups : groups.sort(([a], [b]) => order(a, b) || a.index - b.index);
   }
 
@@ -1247,10 +1251,7 @@
     if (timer) state.q = ui.q.value.trim().slice(0, MAX_Q);
     clearTimeout(timer);
     timer = 0;
-    // A deliberate location check answers "near me" locally. Keep the rest of the phrase.
-    if (state.nearby && /\bnear me\b/i.test(state.q)) {
-      state.q = ui.q.value = state.q.replace(/\bnear me\b/gi, "").trim().replace(/ +/g, " ");
-    }
+    if (state.nearby) state.q = withoutLocationHint(state.q);
     state.mood = moodKept(state);
   }
 
@@ -1258,6 +1259,8 @@
   // the start page also opens the list.
   function changed(enter) {
     settlePicks();
+    // Never edit the input on a typing pause. "Near Me" can still become "near Mercedes".
+    if (state.nearby && (enter || document.activeElement !== ui.q)) ui.q.value = state.q;
     const entering = Boolean(enter) && view === "start";
     if (entering) view = "list";
     shown = page();
@@ -1431,6 +1434,9 @@
       showSuggest();
     });
     ui.q.addEventListener("focus", showSuggest);
+    ui.q.addEventListener("blur", () => {
+      if (state.nearby && !timer) ui.q.value = state.q;
+    });
     ui.q.addEventListener("keydown", (e) => {
       if (e.key === "Escape") hideSuggest();
     });

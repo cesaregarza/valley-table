@@ -241,6 +241,10 @@ test("query hints offer guide tiers, moods, cities and listed hours", () => {
   assert.deepEqual(hint("pizza under $12"), { q: "pizza", price: [] });
   assert.deepEqual(hint("date   Night"), { mood: "date" });
   assert.deepEqual(hint("tacos near me"), { q: "tacos", city: true, hours: false });
+  assert.deepEqual(hint("tacos near  ME"), { q: "tacos", city: true, hours: false });
+  assert.deepEqual(hint("tacos AROUND  here"), { q: "tacos", city: true, hours: false });
+  assert.equal(list.withoutLocationHint("tacos near  ME open now"), "tacos open now");
+  assert.equal(list.withoutLocationHint("tacos near Mercedes"), "tacos near Mercedes");
   assert.deepEqual(hint("open now near me"), { q: "", city: true, hours: true });
   assert.deepEqual(hint("pizza open now in Pharr"), { q: "pizza in Pharr", city: false, hours: true });
   assert.equal(hint("tacos 10th Street"), null);

@@ -167,8 +167,9 @@ string opens the list directly.
   precedence over both.
 - **Search suggestions.** A budget like "tacos under $10" or "$$" offers a
   price filter. A mood like "date night" offers the corresponding mood button
-  when ordinary search has no results. "Near me" offers a city picker and
-  points to Around here. Typing or following a link never requests location.
+  when ordinary search has no results. "Near me" and "around here" offer a
+  city picker and point to the Around here button. Typing or following a link
+  never requests location.
   "Open now" points to listed hours. The guide cannot confirm current availability.
 - **The list** grows by a fixed step with a "Show more" button and says how
   many it shows. At its end it offers each pick to drop, with the size of the

@@ -348,7 +348,7 @@ async function exerciseNearby(page, go, settle) {
   assert.ok(await radius.isHidden());
   assert.equal(await calls(), 0);
   assert.equal(await at("#sort").inputValue(), "price");
-  await go("?q=tacos%20near%20me&price=2&menus=1");
+  await go("?q=tacos%20near%20%20me&price=2&menus=1");
   assert.equal(await calls(), 0);
   await locate.click();
   await succeed();
@@ -358,6 +358,29 @@ async function exerciseNearby(page, go, settle) {
   await clear.click();
   assert.equal(new URL(page.url()).search, "?q=tacos&price=2&menus=1");
   assert.equal(await at(".distance").count(), 0);
+  await locate.click();
+  await succeed(1);
+  await at("#q").fill("burritos near Me");
+  await page.waitForURL((url) => url.searchParams.get("q") === "burritos");
+  assert.equal(await at("#q").inputValue(), "burritos near Me");
+  await page.keyboard.type("rcedes");
+  await at("#q").press("Enter");
+  assert.equal(new URL(page.url()).searchParams.get("q"), "burritos near Mercedes");
+
+  await go("?q=tacos%20around%20%20here");
+  assert.equal(await calls(), 0);
+  await locate.click();
+  await succeed();
+  await settle();
+  assert.equal(new URL(page.url()).search, "?q=tacos");
+  // The nearest branch has no checked taco hit. Others in the radius have one, so a
+  // menu-first sort must include the chain in the checked group while keeping the closest address.
+  await at("#sort").selectOption({ value: "" });
+  const checked = Number.parseInt(await at("#list-sub").innerText(), 10);
+  while (await at("#list > li").count() < checked && await at("#more").isVisible()) await at("#more").click();
+  const keys = await at("#list > li").evaluateAll((items) => items.map((item) => item.dataset.key));
+  assert.ok(keys.slice(0, checked).includes("b:Taco Palenque"));
+  assert.equal(await chain.locator(":scope > a").getAttribute("data-id"), "V74f64ce9a0");
 }
 
 async function main() {
