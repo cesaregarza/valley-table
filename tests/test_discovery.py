@@ -72,6 +72,7 @@ class FakeEmbeddings:
     """Scores come from a table keyed by item text. Records every query it is sent."""
 
     def __init__(self, root, texts):
+        self._key = "fixture only"
         self.texts = list(texts)
         self.available = True
         self.table = {}
@@ -478,6 +479,73 @@ class ChickenBurgerTest(unittest.TestCase):
             self.ex.explore(query=q, local=True)
         self.assertEqual(self.ex._stems, before)
         self.assertNotIn("zorblaxian", self.ex._stems)
+
+
+class ScreenTest(unittest.TestCase):
+    def setUp(self):
+        self.ex = explorer()
+        self.screen = self.ex.jev = mock.Mock(available=True)
+        self.screen.rejected.return_value = set()
+
+    def test_only_related_titles_and_methods_in_shortlist_order(self):
+        self.ex = explorer(records=sandwich_records())
+        self.ex.jev = self.screen
+        self.ex.embeddings.table = {t: 0.6 for t in self.ex.embeddings.texts}
+        for query in ("chicken burger", "hamburguesa de pollo"):
+            baseline = self.ex.explore(query=query)
+            self.screen.rejected.return_value = {("Grilled Chicken Sandwich", ("grilled",))}
+            out = self.ex.explore(query=query, typesafe=True)
+            self.assertEqual(dishes(out["direct"]), ["Chicken Burger"])
+            expected = [row for row in baseline["related"] if row["item"]["dish"] != "Grilled Chicken Sandwich"]
+            self.assertEqual(out, {**baseline, "related": expected})
+            self.screen.rejected.assert_called_with(query, [
+                ("Fried Chicken Sandwich", ("fried",)), ("Grilled Chicken Sandwich", ("grilled",)),
+                ("Chicken Sandwich", ()),
+            ])
+        self.screen.rejected.return_value = set()
+        out = self.ex.explore(query="hamburguesa de pollo a la parrilla", typesafe=True)
+        self.assertEqual(dishes(out["related"]), ["Grilled Chicken Sandwich"])
+        self.assertEqual(self.screen.rejected.call_args.args[1], [("Grilled Chicken Sandwich", ("grilled",))])
+
+    def test_duplicates_share_a_no_and_zero_suggestions_is_valid(self):
+        self.ex.embeddings.table = {"Steamed Shrimp (steamed)": 0.99}
+        query = "something steamed"
+        self.assertEqual(dishes(self.ex.explore(query=query)["related"]), ["Steamed Shrimp"] * 2)
+        label = ("Steamed Shrimp", ("steamed",))
+        self.screen.rejected.return_value = {label}
+        self.assertEqual(self.ex.explore(query=query, typesafe=True), {"direct": [], "related": [], "status": "ok"})
+        self.screen.rejected.assert_called_once_with(query, [label])
+
+    def test_exact_alias_is_not_screened(self):
+        self.ex.embeddings.table = {"French Onion Soup": 0.9}
+        query = "aros de cebolla"
+        self.screen.rejected.return_value = {("French Onion Soup", ())}
+        self.assertEqual(dishes(self.ex.explore(query=query, typesafe=True)["related"]), ["Onion Rings"])
+        self.screen.rejected.assert_called_once_with(query, [("French Onion Soup", ())])
+
+    def test_no_screen_without_consent_or_successful_nonempty_live_shortlist(self):
+        self.ex.embeddings.table = {"Churros": 0.9}
+        self.assertTrue(self.ex.explore(query="crunchy")["related"])
+        for args in ({"query": "crunchy", "local": True}, {"vibe": "comfort"}, {"query": ""},
+                     {"query": "sin pollo"}, {"query": "gluten free"}, {"query": "grilled shrimp"}):
+            self.ex.explore(**args, typesafe=True)
+        self.screen.available = False
+        self.assertTrue(self.ex.explore(query="crunchy", typesafe=True)["related"])
+        self.screen.available = True
+        self.ex.embeddings.table = {}
+        self.assertEqual(self.ex.explore(query="crunchy", typesafe=True)["related"], [])
+        for error in (semantic.Limited(), semantic.Unavailable()):
+            self.ex.embeddings.error = error
+            self.ex.explore(query="crunchy", typesafe=True)
+        self.screen.rejected.assert_not_called()
+
+    def test_failure_keeps_the_original_live_ranking(self):
+        self.ex.embeddings.table = {"French Onion Soup": 0.9}
+        query = "aros de cebolla"
+        baseline = self.ex.explore(query=query)
+        for error in (semantic.Limited(), semantic.Unavailable(), ValueError("upstream detail")):
+            self.screen.rejected.side_effect = error
+            self.assertEqual(self.ex.explore(query=query, typesafe=True), baseline)
 
 
 class DonasTest(unittest.TestCase):
