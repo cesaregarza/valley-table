@@ -309,10 +309,9 @@
 
   function saveView(focus) {
     // Even scroll, focus and open branches can reflect a nearby result. Keep them out of history.
-    if (state.nearby) return;
-    const saved = { shown, open: [...openKeys], scroll: window.scrollY, focus: focus || null };
-    // Back from a related dish needs the original suggestions. Never repeat
-    // an opt-in request. Save only the menu items needed to rebuild this list.
+    const saved = state.nearby ? {} : { shown, open: [...openKeys], scroll: window.scrollY, focus: focus || null };
+    // Back from a related dish needs the original guide-wide answer, never the locally filtered
+    // subset. Save only public item data. Never repeat an opt-in request.
     const answer = focus?.similar && asked.get(similarKey());
     if (answer?.picks) {
       saved.related = {
@@ -320,7 +319,7 @@
         items: answer.picks.map(({ it, m }) => ({ id: it.id, item: { ...m, kind: "menu" } })),
       };
     }
-    history.replaceState(saved, "", location.href);
+    if (!state.nearby || saved.related) history.replaceState(saved, "", location.href);
   }
 
   function restoreView() {
@@ -1020,7 +1019,11 @@
     const inList = new Set(groups.filter((g) => g.some((b) => checkedHit(found, b.id))).map((g) => g[0].key));
     const candidates = answer?.picks?.filter((p) => !inList.has(p.it.key)) || [];
     const picks = similarMatches(candidates, state);
-    const [title, text, canAsk, moods] = candidates.length && !picks.length
+    const outside = state.nearby && !picks.length && similarMatches(candidates, { ...state, nearby: null }).length;
+    const [title, text, canAsk, moods] = outside
+      ? [`None of these suggestions fit within ${plural(state.nearby.radius, "mile")}.`,
+        "Try a larger radius or turn off Around here.", false, false]
+      : candidates.length && !picks.length
       ? ["No similar dishes fit your picks.", "Try widening the list. Individual dish prices can differ.", false, false]
       : similarCopy(answer, picks.length, groups.length ? "more " : "");
     ui.similarTitle.textContent = title;

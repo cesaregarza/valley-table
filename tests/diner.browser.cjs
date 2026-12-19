@@ -381,6 +381,54 @@ async function exerciseNearby(page, go, settle) {
   const keys = await at("#list > li").evaluateAll((items) => items.map((item) => item.dataset.key));
   assert.ok(keys.slice(0, checked).includes("b:Taco Palenque"));
   assert.equal(await chain.locator(":scope > a").getAttribute("data-id"), "V74f64ce9a0");
+
+  // Keep replies fixed across three simulated positions. Neither changes to proximity nor
+  // Back from a Similar result may send another request or store the local choice of branch.
+  const traffic = [];
+  const ids = ["M1601", "M2091", "M2282"];
+  const related = ["V207defc5fd", "Vd522fb7f8d"].map((id) => ({
+    id, item: { kind: "menu", dish: "Fixture", anchor: "dish-0123456789abcdef", source: "https://example.org/menu" },
+  }));
+  const query = "?q=fixture&price=2";
+  await page.route(origin + "/api/search?q=fixture", (route) => {
+    traffic.push(route.request().url());
+    return route.fulfill({ json: { ids, places: ids } });
+  });
+  await page.route(origin + "/api/explore", (route) => {
+    traffic.push(route.request().postDataJSON());
+    return route.fulfill({ json: { status: "local", direct: [], related } });
+  });
+  await go(query);
+  await locate.click();
+  await succeed();
+  await radius.selectOption("1");
+  await at("#similar-ask").click();
+  const result = at("#similar-list .entry > a");
+  await result.waitFor();
+  assert.equal(await result.getAttribute("data-id"), related[0].id);
+  const update = async (latitude, longitude) => {
+    await locate.click();
+    await page.evaluate((coords) => window.fixes.at(-1).ok({ coords, timestamp: Date.now() }),
+      { latitude, longitude, accuracy: 10 });
+    assert.equal(new URL(page.url()).search, query);
+  };
+  await update(26.231053, -98.224764);
+  assert.equal(await result.count(), 0);
+  assert.match(await at("#similar-title").textContent(), /None of these suggestions fit within 1 mile/);
+  assert.equal(await at("#list .entry > a").getAttribute("data-id"), "M2282");
+  await update(26.27412, -98.21841);
+  assert.equal(await result.getAttribute("data-id"), related[1].id);
+  assert.deepEqual(traffic, [origin + "/api/search?q=fixture", { query: "fixture", local: true }]);
+  await result.click();
+  await page.waitForURL(origin + "/place/" + related[1].id);
+  await page.goBack();
+  await settle();
+  assert.ok(await radius.isHidden());
+  assert.equal(await result.getAttribute("data-id"), related[0].id);
+  const saved = await page.evaluate(() => history.state);
+  assert.deepEqual(Object.keys(saved), ["related"]);
+  assert.deepEqual(saved.related.items.map((p) => p.id), related.map((p) => p.id));
+  assert.equal(traffic.filter((request) => request.query).length, 1);
 }
 
 async function main() {

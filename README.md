@@ -206,7 +206,9 @@ the device location or distances to a server, saves them in storage, or
 writes them to the URL or history. It discards the fix after computing
 distances. Leaving the page, clearing the filter or reloading discards those
 distances. Shared links keep the regular filters and ordinary sort. Existing
-search and Explore requests send the same fields as before.
+search and Explore requests send the same fields as before. Back from a
+Similar dish restores the original guide-wide suggestions. Nearby results,
+branch order, focus and scroll position stay out of that history entry.
 
 Of 546 branches, 257 have a reviewed civic site and 129 have an estimated
 site. Around here excludes the other 160. Estimates use a street range or
