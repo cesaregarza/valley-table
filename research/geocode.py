@@ -131,6 +131,10 @@ UNIT_RE = re.compile(
     r"\s(?:SUITES|SUITE|STE|UNITS|UNIT|SPACE|SPC|SP|BLDG|BUILDING|APT|LOT|STALL)\b"
     r"|\s*#"
 )
+SINGLE_UNIT = re.compile(
+    r"(?:(?:STE|SUITE|UNIT|SP|SPC|SPACE|APT|LOT|STALL)\b\.?\s*)?"
+    r"(?:NO\b\.?\s*)?#?\s*([A-Z0-9]+|[A-Z]+-[0-9]+|[0-9]+-[A-Z]+)"
+)
 UNIT_WORDS = frozenset(
     {
         "STE", "SUITE", "SUITES", "UNIT", "UNITS", "SP", "SPC", "SPACE", "BLDG",
@@ -253,21 +257,24 @@ def split_address(text: str):
 
     Returns None when the line does not start with a house number.
     """
-    head, _, rest = fold(text).partition(",")
+    head, _, rest = text.upper().partition(",")
     marker = UNIT_RE.search(head)
     if marker:
         rest = head[marker.start():] + " " + rest
         head = head[: marker.start()]
-    tokens = re.sub(r"[^A-Z0-9]+", " ", head).split()
+    tokens = street_tokens(head)
     if not tokens or not re.fullmatch(r"\d{1,6}", tokens[0]) or int(tokens[0]) == 0:
         return None
     suite = " ".join(rest.replace(",", " ").split())
     return str(int(tokens[0])), tokens[1:], suite
 
 
-def unit_key(text: str) -> str:
-    words = re.sub(r"[^A-Z0-9]+", " ", fold(text or "")).split()
-    return "".join(word for word in words if word not in UNIT_WORDS)
+def unit_key(text: str) -> str | None:
+    """Only a single identifier can verify a tenant. B-81 is B81, 6-8 is a range."""
+    match = SINGLE_UNIT.fullmatch((text or "").strip().upper())
+    if match and match[1] not in UNIT_WORDS:
+        return match[1].replace("-", "")
+    return None
 
 
 def canon_street(tokens: list[str]) -> list[str]:
@@ -400,7 +407,15 @@ def clean_point(obj, where: str):
     x = geometry.get("x") if isinstance(geometry, dict) else None
     y = geometry.get("y") if isinstance(geometry, dict) else None
     problem = coordinate_problem(x, y, fips)
-    unit = " ".join(part for part in (text["addnum_suf"], text["unit"]) if part)
+    # Keep a unit marker even if its contents cannot identify one tenant.
+    suffix = split[2] if split else ""
+    unit = " ".join(part for part in (text["addnum_suf"], text["unit"]) if part) or suffix
+    key = unit_key(unit)
+    if suffix and (split[0] != number or key != unit_key(suffix)):
+        key = None
+    if text["building"] or text["floor"]:
+        unit = " ".join(part for part in (text["building"], text["floor"], unit) if part)
+        key = None
     row = {
         "objectid": objectid,
         "fips": fips,
@@ -408,7 +423,7 @@ def clean_point(obj, where: str):
         "forms": forms,
         "full_addr": text["full_addr"],
         "unit": unit,
-        "unit_key": unit_key(unit),
+        "unit_key": key,
         "post_comm": city_name(text["post_comm"]),
         "provider": text["source"],
         "updated": iso_day(text["dateupdate"]),
@@ -594,7 +609,7 @@ def settle(group, place: int, parsed: dict, as_of: str) -> dict:
         flags.append("invalid_point_ignored")
     suite_key = unit_key(parsed["suite"] or "")
     units = [row for row in good if suite_key and row["unit_key"] == suite_key]
-    plain = [row for row in good if not row["unit_key"]]
+    plain = [row for row in good if not row["unit"]]
     if units and one_place(units):
         chosen, accuracy = units[0], "unit"
     elif plain and one_place(plain):
@@ -606,7 +621,7 @@ def settle(group, place: int, parsed: dict, as_of: str) -> dict:
         if plain or units:
             reason = "several_points"
         else:
-            reason = "unit_mismatch" if suite_key else "unit_point_only"
+            reason = "unit_mismatch" if parsed["suite"] else "unit_point_only"
         return blank("disputed", reason, as_of, candidates=views(good))
     return blank(
         "exact",
@@ -618,7 +633,7 @@ def settle(group, place: int, parsed: dict, as_of: str) -> dict:
         method="address_point",
         confidence="medium" if flags else "high",
         flags=flags,
-        suite_verified=(accuracy == "unit") if suite_key else None,
+        suite_verified=(accuracy == "unit") if parsed["suite"] else None,
         point=view(chosen),
     )
 
@@ -632,33 +647,47 @@ def meters(lat1, lon1, lat2, lon2) -> float:
     return 2 * 6371008.8 * math.asin(math.sqrt(half))
 
 
-def baseline(prev: dict):
-    """The last trusted position for an address in the previous results."""
-    auto = prev.get("automatic") if isinstance(prev.get("automatic"), dict) else {}
-    correction = prev.get("correction") if isinstance(prev.get("correction"), dict) else {}
-    moved = auto.get("moved_from") if isinstance(auto.get("moved_from"), dict) else {}
-    # A reviewer's position outranks the automatic one it replaced.
-    manual = prev if correction.get("decision") in ("confirm", "correct") else {}
-    for holder in (manual, auto, moved):
-        if in_region(holder.get("lat"), holder.get("lon")):
-            return holder["lat"], holder["lon"]
+def baseline(prev: dict, changed: bool):
+    """Recover a position for comparison only, never for export."""
+    review = prev.get("correction")
+    if isinstance(review, dict) and in_region(review.get("lat"), review.get("lon")):
+        pin = {"lat": review["lat"], "lon": review["lon"]}
+        if review.get("decision") == "correct":
+            return pin
+        if review.get("decision") == "confirm" and type(review.get("objectid")) is int:
+            return {**pin, "objectid": review["objectid"]}
+    prior = prev.get("last_position")
+    if isinstance(prior, dict) and in_region(prior.get("lat"), prior.get("lon")):
+        return {key: prior[key] for key in ("lat", "lon", "objectid", "held") if key in prior}
+    # A discarded automatic result from the same extract cannot establish a move.
+    auto = prev.get("automatic")
+    if changed and isinstance(auto, dict):
+        if in_region(auto.get("lat"), auto.get("lon")):
+            return {"lat": auto["lat"], "lon": auto["lon"]}
+        # Earlier files kept a quarantined position only in moved_from.
+        moved = auto.get("moved_from")
+        if isinstance(moved, dict) and in_region(moved.get("lat"), moved.get("lon")):
+            return {"lat": moved["lat"], "lon": moved["lon"], "held": True}
     return None
 
 
-def moved_check(auto: dict, prev: dict, as_of: str) -> dict:
-    """Quarantine a fresh match that sits far from the previous position."""
-    base = baseline(prev)
-    if auto["status"] != "exact" or base is None:
+def moved_check(auto: dict, base: dict, as_of: str) -> dict:
+    """Keep a moved or previously confirmed point on hold until reviewed."""
+    if auto["status"] != "exact":
         return auto
-    gap = meters(base[0], base[1], auto["lat"], auto["lon"])
-    if gap <= MOVED_METERS:
+    gap = meters(base["lat"], base["lon"], auto["lat"], auto["lon"])
+    if "objectid" in base:
+        unchanged = base["objectid"] == auto["point"]["objectid"] and gap <= CONFIRM_METERS
+    else:
+        unchanged = gap <= MOVED_METERS
+    if unchanged and not base.get("held"):
         return auto
     return blank(
         "disputed",
         "point_moved",
         as_of,
         candidates=[auto["point"]],
-        moved_from={"lat": base[0], "lon": base[1]},
+        moved_from={"lat": base["lat"], "lon": base["lon"]},
         moved_m=round(gap),
     )
 
@@ -804,7 +833,7 @@ def apply_review(review: dict, parsed: dict, form, index: dict):
             return None, "point_invalid"
         # A unit point stands only for that suite, also when the catalog
         # names no suite. It is never turned into a shared site.
-        if row["unit_key"] and row["unit_key"] != suite_key:
+        if row["unit"] and (not suite_key or row["unit_key"] != suite_key):
             return None, "unit_mismatch"
         if meters(review["lat"], review["lon"], row["lat"], row["lon"]) > CONFIRM_METERS:
             return None, "point_changed"
@@ -910,10 +939,9 @@ def build(restaurants, index, info, as_of, *, reviews=None, previous=None, editi
             reused_count += 1
         else:
             auto = match_address(parsed, form, index, as_of)
-            # A point cannot move within one extract under one set of rules,
-            # so a discarded cache entry never sets a baseline.
-            if prev is not None and cache != "valid":
-                auto = moved_check(auto, prev, as_of)
+        base = baseline(prev, cache != "valid") if prev else None
+        if base and (cache != "valid" or base.get("held")):
+            auto = moved_check(auto, base, as_of)
         review = reviews.get(key)
         manual = None
         if review is not None:
@@ -932,6 +960,13 @@ def build(restaurants, index, info, as_of, *, reviews=None, previous=None, editi
             final["status"] == "disputed"
             or (final["status"] == "exact" and final["confidence"] != "high")
         )
+        # A gap must not erase a position or lift a hold. An applied review
+        # with a position supplies the next baseline through its correction.
+        if base and (manual is None or manual["lat"] is None):
+            if auto["reason"] == "point_moved":
+                base = {**base, "held": True}
+            if auto["status"] != "exact" or "objectid" in base:
+                group["last_position"] = base
         group.update(parsed=parsed, automatic=auto, correction=correction, reused=reused, **final)
     for key, review in reviews.items():
         if key not in groups:
@@ -1068,8 +1103,8 @@ def export_view(results: dict) -> dict:
         "as_of": results["as_of"],
         "attribution": ATTRIBUTION,
         "manual_note": (
-            "Rows with a manual basis are approximate estimates, not TxGIO "
-            "points. Their provenance names the source and benchmark."
+            "Rows with a manual basis are approximate. See each row's "
+            "provenance for the source and benchmark."
         ),
         "source": {
             name: source[name] for name in ("name", "license", "edition", "points_sha256")

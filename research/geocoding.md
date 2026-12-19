@@ -44,7 +44,10 @@ line.
 > Address points from the Texas Geographic Information Office (TxGIO) StratMap
 > Address Points, released under CC0 1.0.
 
-Only a TxGIO address point can make a location `exact`.
+Only a direct match or confirmation against a TxGIO address point can
+make a location `exact`. If the operator infers the municipality from Census
+boundaries, the Texas coordinate remains an estimate. Credit both sources
+in that record's provenance.
 
 **Census geocoder street ranges.** A Census result is a position interpolated
 along a street range. It is a work of the United States government and in the
@@ -105,7 +108,11 @@ matched separately even when they land on the same point.
    a match is exact with medium confidence and waits for review. Any other point
    whose postal community differs from the catalog city is kept as a candidate
    and the address is disputed.
-8. With a suite, a point whose unit equals the suite gives accuracy `unit`.
+8. A single suite matching a single source unit gives accuracy `unit`.
+   `Ste B-81` matches `UNIT B81`. Numeric ranges, lists and combined building
+   and suite labels cannot verify a tenant, even by manual confirmation.
+   `Ste 6 and 7` cannot match unit `67`. An ambiguous source unit, building
+   or floor cannot stand for a plain civic point.
    Otherwise only a point without a unit can stand for the civic address, with
    accuracy `site`. A point for a different unit is never used. When the only
    points belong to other units the address is disputed with reason
@@ -207,9 +214,11 @@ two directions. It applies only when all of these hold.
 - The point either has no unit or has the unit named by the catalog suite. A
   point for one unit is refused when the catalog names another suite or no suite
   at all, so one tenant's point never becomes a shared site.
-- `lat` and `lon` are the position shown in `candidates`, within one metre. If
-  a later extract moves the point, the old decision stops applying and the
-  address waits for a new one.
+- `lat` and `lon` are the position shown in `candidates`, within one metre.
+  With `--previous`, an applied confirmation binds that address to the
+  reviewed object and position. A changed object or a shift beyond one metre
+  requires a fresh decision even if the automatic match has high confidence.
+  A refused first submission establishes no such hold.
 
 The reasons for a refused confirmation are `address_incomplete`,
 `objectid_not_found`, `street_mismatch`, `locality_mismatch`, `point_invalid`,
@@ -218,11 +227,13 @@ a corrected catalog address or a checked estimate.
 
 ### Correct, for checked estimates only
 
-`correct` attaches an estimate. The result is always `approximate`, never exact,
-and is never described as a TxGIO point. The accuracy is `street_range` for a
-position interpolated along a street range, or `approximate` for another checked
-estimate. `source` and `benchmark` are both required and both are published in
-the export, so write them for a public reader.
+`correct` attaches an estimate with status `approximate`. Use accuracy
+`street_range` for an interpolated position and `approximate` for other checked
+estimates. The December 18 pilot included 28 Texas coordinates whose
+municipalities were inferred from Census boundaries. Their attribution
+identifies the public Texas records and the boundary evidence. `source` and
+`benchmark` are both required and both are published in the export, so write
+them for a public reader.
 
 The address must be complete. An estimate for a city-only line, a house number
 without a street or an unknown city is refused with `address_incomplete`. The
@@ -268,12 +279,12 @@ A restaurant whose address changed is matched afresh under its new pair and
 listed in `changed_locations`. Its old position is never carried over. New ids
 are listed in `new_locations`.
 
-When a new extract or new rules place an address more than 75 metres from its
-last trusted position, the address becomes disputed with reason `point_moved`.
-The trusted position is the reviewer's confirmed point or estimate when there
-was one, and the earlier automatic position otherwise. The quarantine lasts
-until a reviewer confirms the point at its new position. An earlier confirmation
-does not carry over, because it names the old position.
+When a new extract or new rules place an address more than 75 metres from
+its last automatic position or checked estimate, the address becomes disputed
+with reason `point_moved`. Previously confirmed points use the stricter object
+and one-metre check above. The private `last_position` field preserves the
+comparison and any pending hold across missing or disputed editions. A
+cached rerun cannot lift a hold. Confirm the new point to release it.
 
 ## Export
 
@@ -286,11 +297,12 @@ and the two source dates.
 - A restaurant is exported only when it has a position and nothing is waiting
   for review. Disputed, missing and flagged matches are left out.
 - An `exact` row always has basis `txgio_address_point`.
-- A manual estimate is `approximate`, has basis `manual_street_range` or
-  `manual_approximate`, and carries the `source` and `benchmark` its reviewer
-  gave. Credit it by those, not by the TxGIO line.
-- Street text, suites, candidates, object ids, reviewer names and notes are
-  never exported.
+- A manual estimate is `approximate` and has basis `manual_street_range` or
+  `manual_approximate`. Credit each estimate according to the `source` and
+  `benchmark` in its provenance. Public attribution strings may include
+  Texas object IDs, as they do for the 28 boundary-assisted estimates.
+- The exporter omits raw point objects, street text, suites, candidates,
+  movement history, reviewer names and private notes.
 
 ## What the operator still does
 

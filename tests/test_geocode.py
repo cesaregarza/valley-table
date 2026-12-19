@@ -439,6 +439,41 @@ class MatchTests(Base):
         self.assertIsNone(row["lat"])
         self.assertEqual(results["summary"]["reviews_unapplied"][0]["why"], "unit_mismatch")
 
+    def test_compound_units_cannot_verify_a_single_tenant(self):
+        for suite, unit in (
+            ("Ste 6 and 7", "UNIT 67"), ("Ste 1 & 2", "12"), ("Suites A/B", "AB"),
+            ("Building B, Suite C", "BC"), ("Ste 6-8", "68"), ("Ste 67", "6 and 7"),
+            ("Ste 67", "STE"), ("Ste 6 and 7", "6 and 7"), ("Ste 6.7", "67"),
+        ):
+            with self.subTest(suite=suite, unit=unit):
+                street = f"400 Main St {suite}"
+                cat = {"restaurants": [{"id": "B", "street": street, "city": "McAllen"}]}
+                tenant = feature(1, 400, "MAIN", postyp="ST", unit=unit)
+                confirm = review(street, "McAllen", "confirm", objectid=1, lat=26.2, lon=-98.23)
+                held, _ = self.go(cat=cat, pts=self.write_points([tenant]), reviews=[confirm])
+                self.assertEqual(self.address(held, "B")["automatic"]["reason"], "unit_mismatch")
+                self.assertEqual(held["summary"]["reviews_unapplied"][0]["why"], "unit_mismatch")
+                self.assertEqual(geo.export_view(held)["coordinates"], [])
+
+                site = feature(2, 400, "MAIN", postyp="ST")
+                shared, _ = self.go(cat=cat, pts=self.write_points([tenant, site]),
+                                    reviews=[dict(confirm, objectid=2)])
+                row = self.address(shared, "B")
+                self.assertIs(row["automatic"]["suite_verified"], False)
+                self.assertEqual(row["automatic"]["accuracy"], "site")
+                self.assertEqual((row["method"], row["accuracy"]), ("manual_confirmation", "site"))
+
+    def test_source_qualifiers_cannot_become_plain_sites_or_verified_units(self):
+        for fields in ({"building": "B", "unit": "C"}, {"floor": "2"},
+                       {"full_addr": "400 MAIN ST STE B & C"},
+                       {"full_addr": "400 MAIN ST STE B", "unit": "C"}):
+            with self.subTest(fields=fields):
+                source = feature(1, 400, "MAIN", postyp="ST")
+                source["attributes"].update(fields)
+                row, _ = geo.clean_point(source, "synthetic")
+                self.assertTrue(row["unit"])
+                self.assertIsNone(row["unit_key"])
+
     def test_several_points_at_one_place_are_one_site(self):
         rows = points() + [
             feature(2001, 800, "PECAN", predir="W", postyp="BLVD", unit="1", x=-98.25, y=26.21),
@@ -667,6 +702,61 @@ class ReviewTests(Base):
 
 
 class RerunTests(Base):
+    def edition(self, *rows, previous=None, reviews=None):
+        cat = {"restaurants": [{"id": "B", "street": "400 Main St", "city": "McAllen"}]}
+        pts = self.write_points([feature(2, 500, "OAK"), *rows])
+        results, _ = self.go(cat=cat, pts=pts, previous=previous, reviews=reviews)
+        return results
+
+    def test_movement_baseline_and_hold_survive_edition_gaps(self):
+        site = feature(1, 400, "MAIN", postyp="ST")
+        moved = feature(1, 400, "MAIN", postyp="ST", y=26.21)
+        unit = feature(1, 400, "MAIN", postyp="ST", unit="A")
+        for gap in ((), (unit,)):
+            with self.subTest(gap="disputed" if gap else "missing"):
+                first = self.edition(site)
+                absent = self.edition(*gap, previous=first)
+                self.assertEqual(self.address(absent, "B")["status"], "disputed" if gap else "missing")
+                held = self.edition(moved, previous=absent)
+                absent_again = self.edition(*gap, previous=held)
+                returned = self.edition(moved, previous=absent_again)
+                repeated = self.edition(moved, previous=returned)
+                self.assertEqual(repeated["summary"]["reused"], 1)
+                for results in (held, returned, repeated):
+                    auto = self.address(results, "B")["automatic"]
+                    self.assertEqual(auto["reason"], "point_moved")
+                    self.assertEqual(auto["moved_from"], {"lat": 26.2, "lon": -98.23})
+                    self.assertEqual(geo.export_view(results)["coordinates"], [])
+                self.assertEqual(geo.export_view(self.edition(site, previous=repeated))["coordinates"], [])
+                confirmed = review("400 Main St", "McAllen", "confirm",
+                                   objectid=1, lat=26.21, lon=-98.23)
+                cleared = self.edition(moved, previous=repeated, reviews=[confirmed])
+                self.assertEqual(geo.export_view(cleared)["coordinates"][0]["lat"], 26.21)
+
+    def test_stale_confirmation_blocks_automatic_export_below_movement_threshold(self):
+        site = feature(1, 400, "MAIN", postyp="ST")
+        shifted = feature(1, 400, "MAIN", postyp="ST", y=26.2005)
+        pin = review("400 Main St", "McAllen", "confirm", objectid=1, lat=26.2, lon=-98.23)
+        first = self.edition(site, reviews=[pin])
+        self.assertEqual(first["summary"]["reviews_applied"], 1)
+        for prior in (first, self.edition(previous=first)):
+            held = self.edition(shifted, previous=prior, reviews=[pin])
+            self.assertEqual(held["summary"]["reviews_unapplied"][0]["why"], "point_changed")
+            repeat = self.edition(shifted, previous=held)
+            self.assertEqual(repeat["summary"]["reused"], 1)
+            for results in (held, repeat):
+                self.assertTrue(self.address(results, "B")["needs_review"])
+                self.assertEqual(geo.export_view(results)["coordinates"], [])
+            cleared = self.edition(shifted, previous=repeat, reviews=[dict(pin, lat=26.2005)])
+            self.assertEqual(geo.export_view(cleared)["coordinates"][0]["lat"], 26.2005)
+        # A refused first submission never establishes a trusted pin.
+        unrelated = self.edition(shifted, reviews=[pin])
+        self.assertEqual(geo.export_view(unrelated)["coordinates"][0]["lat"], 26.2005)
+        close = feature(1, 400, "MAIN", postyp="ST", y=26.200005)
+        self.assertEqual(self.edition(close, previous=first, reviews=[pin])["summary"]["exportable"], 1)
+        replacement = feature(3, 400, "MAIN", postyp="ST")
+        self.assertEqual(self.edition(replacement, previous=first)["summary"]["exportable"], 0)
+
     def test_same_inputs_give_identical_bytes(self):
         _, first = self.go()
         _, second = self.go()
@@ -1000,6 +1090,8 @@ class OutputTests(Base):
         export = self.path("export")
         rows = [
             estimate("4401 W Expy 83", "McAllen", 26.19, -98.27),
+            estimate("700 N Ware Rd", "McAllen", 26.2101, -98.2861, accuracy="approximate",
+                     source="Synthetic Texas point 1018", benchmark="Synthetic city boundary"),
             review("1300 Trenton Rd", "McAllen", "confirm", objectid=1019,
                    lat=26.2671, lon=-98.2401),
         ]
@@ -1015,6 +1107,11 @@ class OutputTests(Base):
         )
         self.assertIsNone(row["source_updated"])
         self.assertIsNone(row["source_acquired"])
+        self.assertNotIn("not TxGIO", json.loads(text)["manual_note"])
+        inferred = by_id["J02"]
+        self.assertEqual((inferred["status"], inferred["basis"]), ("approximate", "manual_approximate"))
+        self.assertEqual(inferred["provenance"], {"source": "Synthetic Texas point 1018",
+                                                 "benchmark": "Synthetic city boundary"})
         self.assertEqual((by_id["K01"]["status"], by_id["K01"]["basis"]),
                          ("exact", "txgio_address_point"))
         self.assertNotIn("J01", by_id)
